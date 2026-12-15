@@ -142,6 +142,12 @@ def detect_profile_by_firmware(fw: dict) -> tuple[str, str]:
         return sigs[sig_id], f"Khớp chữ ký đã lưu ({sig_id})"
 
     v = parse_ver_tuple(fw["fw_ver"])
+    lib_v = parse_ver_tuple(fw.get("lib_ver", "0.0.0"))
+    # BPxx Audio Play SDK v0.x (vd: 0.3.2) + Effect Lib >= 3.3.0 -> NS140ver2 (ACPWorkbench V2.39.9)
+    if v < (1, 0, 0):
+        if lib_v >= (3, 3, 0):
+            return PROFILE_NS140, f"Tự nhận diện qua SDK v{fw['fw_ver']} & Effect Lib v{fw['lib_ver']} (nhánh NS140ver2 / V2.39.9)"
+        return PROFILE_T1PLUS, f"Tự nhận diện qua SDK v{fw['fw_ver']} (nhánh T1plus / V2.44.2)"
     # Nhánh V2.40+ (ACPWorkbench_V2.44.2.exe) hoặc nhánh cũ < V2.26 (Manual V2.21.6) -> T1plus
     if v >= (2, 40, 0) or (v > (0, 0, 0) and v < (2, 26, 0)):
         return PROFILE_T1PLUS, f"Tự nhận diện qua FW v{fw['fw_ver']} (nhánh T1plus / V2.44.2)"
@@ -934,6 +940,9 @@ class MVSiliconAITunerApp:
         self.is_busy = False
         self.board_connected = False
         self.detected_hid_path = None
+        self._hid_use_get_report = False
+        self.last_ai_dsp = None
+        self.ui_bridge = None
         self.stop_detect = False
         self.log_enabled = tk.BooleanVar(value=True)
         os.makedirs(BACKUP_DIR, exist_ok=True)
@@ -951,6 +960,13 @@ class MVSiliconAITunerApp:
 
     def _get_profile(self) -> dict:
         return BOARD_PROFILES[self.var_profile.get()]
+
+    def _sync_ui_bridge_state(self):
+        if self.ui_bridge is not None:
+            try:
+                self.ui_bridge._push_js(f"onBackendState({json.dumps(self.ui_bridge._collect_state())});")
+            except Exception:
+                pass
 
     def _set_ui_busy(self, busy: bool, status_text: str | None = None):
         self.is_busy = busy
@@ -983,6 +999,7 @@ class MVSiliconAITunerApp:
         if status_text:
             self.lbl_ai_summary.config(text=status_text)
         self.root.update_idletasks()
+        self._sync_ui_bridge_state()
 
     def _update_workflow_buttons(self):
         if self.is_busy:
@@ -1143,13 +1160,35 @@ class MVSiliconAITunerApp:
             try:
                 for d in hid.enumerate():
                     prod = (d.get("product_string") or "").upper()
-                    if any(k in prod for k in ("MV", "AUDIO", "DSP", "VIET")) or d.get("vendor_id") == 0x10D6:
+                    upage = d.get("usage_page") or 0
+                    usage = d.get("usage") or 0
+                    vid = d.get("vendor_id") or 0
+                    is_mv_hid = (
+                        (upage == 0xFF00 and usage == 0x55AA)
+                        or (vid in (0x10D6, 0x8888) and upage >= 0xFF00)
+                        or any(k in prod for k in ("MV", "AUDIO", "DSP", "VIET", "NATURE"))
+                    )
+                    if is_mv_hid:
                         dev = hid.device()
                         try:
                             dev.open_path(d["path"])
-                            dev.write(b"\x00" + probe_pkt.ljust(64, b"\x00"))
-                            time.sleep(0.05)
-                            resp = bytes(dev.read(64, timeout_ms=150))
+                            dev.write(b"\x00" + probe_pkt.ljust(256, b"\x00"))
+                            time.sleep(0.025)
+                            resp = b""
+                            if self._hid_use_get_report:
+                                try:
+                                    resp = bytes(dev.get_input_report(0, 257))
+                                except Exception:
+                                    pass
+                            else:
+                                resp = bytes(dev.read(257, timeout_ms=40))
+                                if not MVSiliconProtocol.extract_valid_frame(resp, MVSiliconProtocol.CTRL_FW_INFO):
+                                    try:
+                                        resp = bytes(dev.get_input_report(0, 257))
+                                        if MVSiliconProtocol.extract_valid_frame(resp, MVSiliconProtocol.CTRL_FW_INFO):
+                                            self._hid_use_get_report = True
+                                    except Exception:
+                                        pass
                             fw = MVSiliconProtocol.parse_fw_info(MVSiliconProtocol.extract_valid_frame(resp, MVSiliconProtocol.CTRL_FW_INFO))
                             if fw:
                                 return {"mode": "USB HID", "port": d.get("product_string") or "USB-HID", "hid_path": d["path"], "fw": fw}
@@ -1191,6 +1230,7 @@ class MVSiliconAITunerApp:
         if self.is_busy:
             return
         self.lbl_detect.config(text="🟡 Đang dò cổng USB HID / UART MVSilicon...", foreground="#B45309")
+        self._sync_ui_bridge_state()
         threading.Thread(target=lambda: self.root.after(0, lambda r=self._probe_mvsilicon_device(): self._on_detect_result(r)), daemon=True).start()
 
     def _on_detect_result(self, found: dict | None):
@@ -1217,6 +1257,7 @@ class MVSiliconAITunerApp:
                 msg = f"🟢 ĐÃ NHẬN DIỆN [{short}]: {found['mode']} ({found['port']}) | FW v{fw['fw_ver']} | Lib v{fw['lib_ver']}"
                 self.lbl_detect.config(text=msg, foreground="#15803D")
                 self._log(f"PHÁT HIỆN THIẾT BỊ: {msg} -> {reason}")
+                self._sync_ui_bridge_state()
                 self._sync_from_chip()
                 return
         else:
@@ -1225,10 +1266,12 @@ class MVSiliconAITunerApp:
             self.board_connected = False
             self.current_fw_info = None
             self.detected_hid_path = None
+            self._hid_use_get_report = False
             self.has_tested_on_ram = False
             self.lbl_detect.config(text="🔴 Chưa phát hiện loa MVSilicon (Cắm cáp & đóng ACPWorkbench.exe)", foreground="#DC2626")
             self.lbl_ch_chip.config(text="Trạng thái trên chip: Đã ngắt kết nối", foreground="#6B7280")
         self._update_workflow_buttons()
+        self._sync_ui_bridge_state()
 
     def _sync_from_chip(self):
         if not self.board_connected or self.is_busy:
@@ -1312,6 +1355,7 @@ class MVSiliconAITunerApp:
                 self.root.after(0, lambda m=err_msg2: self._on_ai_error(m))
 
     def _on_ai_success(self, dsp_result: dict):
+        self.last_ai_dsp = json.loads(json.dumps(dsp_result))
         self.current_dsp = dsp_result
         self.is_ai_proposed = True
         self.is_confirmed = False
@@ -1453,6 +1497,13 @@ class MVSiliconAITunerApp:
         prof = self._get_profile()
         self._export_ini_from_dsp(self.original_chip_dsp, "ChipGoc", f"Lưu file .INI gốc từ chip ({prof['short_name']})")
 
+    def _export_ai_ini(self):
+        dsp = self.last_ai_dsp or (self.current_dsp if self.is_ai_proposed else None)
+        if not dsp:
+            return
+        prof = self._get_profile()
+        self._export_ini_from_dsp(dsp, "AI_Edited", f"Lưu bản .INI AI đã chỉnh sửa ({prof['short_name']})")
+
     def _export_ini_from_dsp(self, dsp: dict, default_prefix: str, dialog_title: str):
         prof = self._get_profile()
         default_src = os.path.join(APP_DIR, prof["default_ini"])
@@ -1477,7 +1528,6 @@ class MVSiliconAITunerApp:
         with open(src, "r", encoding="utf-8", errors="ignore") as f:
             lines = f.readlines()
 
-        dsp = self.current_dsp
         am = dsp["audio_module"]
         am["dac0_mode"] = 1 if self.var_ch.get() == "Kênh 2-1" else 0
         drc, llc, vb, ex, m3p, m3, sw, ns, ph = (
@@ -1570,6 +1620,11 @@ class MVSiliconAITunerApp:
         self.txt_log.see(tk.END)
         if prev == "disabled":
             self.txt_log.configure(state="disabled")
+        if self.ui_bridge is not None:
+            try:
+                self.ui_bridge._push_log_js(msg)
+            except Exception:
+                pass
 
     def _save_log_file(self):
         dst = filedialog.asksaveasfilename(title="Lưu Log", defaultextension=".txt", filetypes=[("Text", "*.txt")])
@@ -1661,6 +1716,12 @@ class MVSiliconAITunerApp:
             self.tree_ext.insert("", tk.END, values=row)
 
         self.lbl_ai_summary.config(text=f"[{prof['short_name']}] {dsp['analysis']}")
+        if self.ui_bridge is not None:
+            try:
+                self.ui_bridge._push_tables_js()
+                self._sync_ui_bridge_state()
+            except Exception:
+                pass
 
     def _exchange_packets(self, packets: list[bytes], read_size: int = 256) -> list[bytes]:
         mode, responses = self.var_conn.get(), []
@@ -1682,18 +1743,32 @@ class MVSiliconAITunerApp:
             dev.open_path(self.detected_hid_path)
             try:
                 for pkt in packets:
-                    for i in range(0, len(pkt), 64):
-                        dev.write(b"\x00" + pkt[i : i + 64].ljust(64, b"\x00"))
-                        time.sleep(0.015)
-                    time.sleep(0.03)
+                    for i in range(0, len(pkt), 256):
+                        dev.write(b"\x00" + pkt[i : i + 256].ljust(256, b"\x00"))
+                        if len(pkt) > 256:
+                            time.sleep(0.015)
+                    time.sleep(0.015)
                     buf = b""
-                    for _ in range(4):
-                        part = bytes(dev.read(64, timeout_ms=120))
-                        if not part:
-                            break
-                        buf += part
-                        if b"\x16" in buf:
-                            break
+                    if self._hid_use_get_report:
+                        try:
+                            buf = bytes(dev.get_input_report(0, 257))
+                        except Exception:
+                            pass
+                    else:
+                        for _ in range(4):
+                            part = bytes(dev.read(257, timeout_ms=30))
+                            if not part:
+                                break
+                            buf += part
+                            if b"\x16" in buf:
+                                break
+                        if not buf:
+                            try:
+                                buf = bytes(dev.get_input_report(0, 257))
+                                if buf:
+                                    self._hid_use_get_report = True
+                            except Exception:
+                                pass
                     responses.append(buf)
                     self.root.after(0, lambda p=pkt, r=buf: self._log(f"[HID TX] {p[:18].hex(' ').upper()} | RX ({len(r)}B)"))
             finally:
@@ -2039,6 +2114,7 @@ HTML_UI = r"""<!DOCTYPE html>
               <button id="btn-backup" onclick="apiCall('manual_backup')" disabled class="py-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] hover:border-[#6D4AFF] disabled:opacity-40">Sao lưu</button>
               <button id="btn-restore" onclick="apiCall('restore_backup')" disabled class="py-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] hover:border-[#6D4AFF] disabled:opacity-40">Khôi phục gốc</button>
               <button id="btn-export-orig" onclick="apiCall('export_original_ini')" disabled class="py-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] hover:border-[#6D4AFF] disabled:opacity-40">Xuất .INI gốc</button>
+              <button id="btn-export-ai" onclick="apiCall('export_ai_ini')" disabled class="col-span-2 py-2 rounded-xl bg-[#EFEAFF] border border-[#D4CCFF] text-[#5532F7] hover:bg-[#E2D9FF] disabled:opacity-40">Lưu .INI bản AI đã chỉnh</button>
             </div>
           </div>
         </div>
@@ -2173,6 +2249,8 @@ HTML_UI = r"""<!DOCTYPE html>
     document.getElementById('btn-backup').disabled = !st.connected || st.is_busy;
     document.getElementById('btn-restore').disabled = !st.connected || st.is_busy;
     document.getElementById('btn-export-orig').disabled = !st.has_orig_chip || st.is_busy;
+    const btnExpAi = document.getElementById('btn-export-ai');
+    if (btnExpAi) btnExpAi.disabled = !st.has_ai_dsp || st.is_busy;
     document.getElementById('btn-step1').disabled = st.is_busy;
     const btnSbs = document.getElementById('btn-step-by-step');
     if (btnSbs) btnSbs.disabled = st.is_busy;
@@ -2188,6 +2266,14 @@ HTML_UI = r"""<!DOCTYPE html>
     btnA.classList.toggle('ring-[#6D4AFF]', st.ab_ready && st.ab_mode === 'A');
     btnB.classList.toggle('ring-2', st.ab_ready && st.ab_mode === 'B');
     btnB.classList.toggle('ring-[#6D4AFF]', st.ab_ready && st.ab_mode === 'B');
+    if (st.current_profile) {
+      const sel = document.getElementById('sel-profile');
+      if (sel && sel.value !== st.current_profile) sel.value = st.current_profile;
+    }
+    if (st.profile_info) {
+      const pinfo = document.getElementById('lbl-profile-info');
+      if (pinfo) pinfo.textContent = st.profile_info;
+    }
     if (st.ab_status) document.getElementById('lbl-ab-status').textContent = st.ab_status;
   }
 
@@ -2234,12 +2320,15 @@ class ApiBridge:
             "is_confirmed": a.is_confirmed,
             "has_tested_on_ram": a.has_tested_on_ram,
             "has_orig_chip": bool(a.original_chip_dsp),
+            "has_ai_dsp": bool(a.last_ai_dsp or a.is_ai_proposed),
             "ab_ready": bool(conn and a.is_confirmed and a.has_tested_on_ram and (a.original_raw_frames or a.last_backup_path)),
             "ab_mode": a.var_ab_mode.get(),
             "ab_status": a.lbl_ab_status.cget("text"),
             "detect_text": a.lbl_detect.cget("text"),
             "status_text": a.lbl_status.cget("text"),
             "ai_summary": a.lbl_ai_summary.cget("text"),
+            "current_profile": a.var_profile.get(),
+            "profile_info": a.lbl_profile_info.cget("text"),
         }
 
     def get_init_state(self):
@@ -2285,6 +2374,9 @@ class ApiBridge:
     def export_original_ini(self):
         self.app._export_original_ini()
 
+    def export_ai_ini(self):
+        self.app._export_ai_ini()
+
     def start_ai_analysis(self, payload: dict):
         self._apply_payload_to_app(payload)
         self.app._start_ai_thread()
@@ -2325,8 +2417,23 @@ class ApiBridge:
         dsp = a.current_dsp
         if not dsp:
             return
-        pre = [dict(b, type_name=a.FILTER_NAMES.get(b.get("type", 0), str(b.get("type", 0)))) for b in dsp.get("pre_eq", [])]
-        out = [dict(b, type_name=a.FILTER_NAMES.get(b.get("type", 0), str(b.get("type", 0)))) for b in dsp.get("out_eq", [])]
+        def _fmt_eq(bands):
+            rows = []
+            for b in bands:
+                rows.append({
+                    "band": f"f{int(b.get('band', 1)) - 1}",
+                    "en": bool(b.get("enable", b.get("en", False))),
+                    "type": b.get("type", 0),
+                    "type_name": a.FILTER_NAMES.get(b.get("type", 0), str(b.get("type", 0))),
+                    "f0": b.get("f0", 0),
+                    "q": b.get("q", 0),
+                    "gain": f"{float(b.get('gain_db', b.get('gain', 0.0))):+.2f}",
+                    "note": b.get("note", ""),
+                })
+            return rows
+
+        pre = _fmt_eq(dsp.get("pre_eq_bands") or dsp.get("pre_eq", []))
+        out = _fmt_eq(dsp.get("out_eq_bands") or dsp.get("out_eq", []))
         am = [list(a.tree_am.item(i, "values")) for i in a.tree_am.get_children()]
         ext = [list(a.tree_ext.item(i, "values")) for i in a.tree_ext.get_children()]
         self._push_js(f"renderDspTables({json.dumps({'pre_eq': pre, 'out_eq': out, 'am': am, 'ext': ext})});")
@@ -2380,6 +2487,7 @@ class ApiBridge:
                 self._push_log_js(m3)
 
                 def _apply_step3(res=dsp_result):
+                    a.last_ai_dsp = json.loads(json.dumps(res))
                     a.current_dsp = res
                     a.is_ai_proposed = True
                     a.is_confirmed = True
@@ -2449,6 +2557,7 @@ if __name__ == "__main__":
     threading.Thread(target=_tk_thread, daemon=True).start()
     ready_evt.wait()
     bridge = ApiBridge(app_holder["app"])
+    app_holder["app"].ui_bridge = bridge
     webview.create_window(
         "ANX MVSilicon AI DSP Studio",
         html=HTML_UI,

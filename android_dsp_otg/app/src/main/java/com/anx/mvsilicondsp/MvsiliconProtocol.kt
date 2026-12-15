@@ -77,7 +77,17 @@ object MvsiliconProtocol {
     }
 
     fun detectProfileFromFw(fwFrame: ByteArray): BoardProfile {
-        if (fwFrame.size >= 7) {
+        if (fwFrame.size >= 11) {
+            val major = fwFrame[5].toInt() and 0xFF
+            val minor = fwFrame[6].toInt() and 0xFF
+            val libMajor = fwFrame[8].toInt() and 0xFF
+            val libMinor = fwFrame[9].toInt() and 0xFF
+            if (major < 1) {
+                return if (libMajor > 3 || (libMajor == 3 && libMinor >= 3)) PROFILE_NS140 else PROFILE_T1PLUS
+            }
+            if (major == 2 && minor in 26..39) return PROFILE_NS140
+            if ((major == 2 && minor >= 40) || major > 2 || major < 2) return PROFILE_T1PLUS
+        } else if (fwFrame.size >= 7) {
             val major = fwFrame[5].toInt() and 0xFF
             val minor = fwFrame[6].toInt() and 0xFF
             if (major == 2 && minor in 26..39) return PROFILE_NS140
