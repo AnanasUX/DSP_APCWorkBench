@@ -49,3 +49,27 @@ Phát triển công cụ Python GUI (`tool_eq_dsp.py`) tinh chỉnh DSP thông m
 ## 6. Lưu ý kỹ thuật khi sửa code Python
 - Trong `threading` + `root.after()`, KHÔNG dùng trực tiếp biến `e` của khối `except` trong `lambda` (gây `NameError` trên Python 3); phải gán `err_msg = str(e)` và truyền qua default arg `lambda m=err_msg: ...`.
 - Giao diện chia đúng 3 tab chuẩn ACPWorkbench: `Audio Module`, `Audio Effect`, `Log`.
+
+## 7. Thông số phần cứng thực tế & Giao thức USB HID bổ sung
+- **Loa tham chiếu hiện tại (`Nature Sounds` — Mạch NS140ver2):**
+  - USB HID: `VID = 0x8888`, `PID = 0x1719`, `Interface = 4`, `Usage Page = 0xFF00`, `Usage = 0x55AA`, `product_string = "Nature Sounds"`.
+  - Firmware: `fw_type = 0x30 (48)`, `BPxx Audio Play SDK v0.3.2`, `Effect Lib v3.3.2` — phản hồi đủ `23/23` khối lệnh của hồ sơ **NS140ver2**.
+- **Nhận diện SDK `v0.x` (`detect_profile_by_firmware` & `detectProfileFromFw`):**
+  - Nếu `fw_ver < 1.0.0` và `lib_ver >= 3.3.0` (vd: `FW v0.3.2 | Lib v3.3.2`) → tự nhận diện là **NS140ver2**.
+- **Cơ chế truyền/nhận USB HID (256/257 byte & `GET_REPORT`):**
+  - Kích thước Report là `256` byte (`257` byte trên Windows `hidapi` gồm `1` byte Report ID `0x00`).
+  - Mạch `BPxx Audio Play SDK v0.3.2` không đẩy phản hồi qua Interrupt IN (`dev.read()` / `bulkTransfer` IN) mà trả qua **Control Transfer `GET_REPORT`**:
+    - Python (`hidapi`): fallback sang `dev.get_input_report(0, 257)` (và ghi nhớ cờ `_hid_use_get_report = True` để đọc 12–23 khối chỉ trong ~`0.4–0.8s`).
+    - Android (`UsbDeviceConnection`): fallback sang `controlTransfer(0xA1, 0x01, 0x0100, intf.id, rx, reportSize, timeout)` (và `SET_REPORT` `0x21, 0x09, 0x0200` nếu không có endpoint OUT).
+  - Bắt buộc đóng hoàn toàn `ACPWorkbench.exe` (kể cả tiến trình chạy ngầm trong khay hệ thống) trước khi kết nối để tránh xung đột đọc HID IN.
+
+## 8. Chức năng mới trên `tool_eq_dsp.py` & Bản Android OTG (`android_dsp_otg/`)
+- **Đồng bộ `pywebview` (`ApiBridge`) thời gian thực:**
+  - `MVSiliconAITunerApp.ui_bridge` tự đẩy `onBackendState(...)`, `renderDspTables(...)`, `appendLog(...)` mỗi khi dò thiết bị, đọc chip, phân tích AI hoặc đổi trạng thái bận.
+  - Sửa mapping `pre_eq_bands` / `out_eq_bands` (`enable` → `en`, `gain_db` → `gain`) trong `_push_tables_js`.
+- **Lưu & xuất file `.INI` / Flash:**
+  - **Bước 4B: Lưu Flash (`0xFD`):** mở khóa sau khi kết nối + xác nhận + nạp thử RAM (`has_tested_on_ram`), ghi cứng cấu hình đang thử vào Flash của chip.
+  - **Lưu `.INI` bản AI đã chỉnh (`btn-export-ai` / `_export_ai_ini`):** lưu bản sao cấu hình AI gần nhất vào `self.last_ai_dsp`, cho phép xuất lại file `.INI` bản AI bất cứ lúc nào kể cả khi đã chuyển nghe thử A/B. Đã sửa `_export_ini_from_dsp` để xuất đúng từng nguồn (`ChipGoc` vs `AI_Edited`).
+- **Ứng dụng Android OTG (`android_dsp_otg/`):**
+  - `OtgMvsiliconManager.kt` hỗ trợ cả **USB Serial** (`UsbSerialProber`) và **USB HID** (`VID 0x8888`, `0x10D6`, `0x0483`) kèm `GET_REPORT` / `SET_REPORT`.
+  - File APK build sẵn (Gradle 8.11.1, `compileSdk/targetSdk 34`): `android_dsp_otg/app-debug.apk` và `android_dsp_otg/app/build/outputs/apk/debug/app-debug.apk`.
