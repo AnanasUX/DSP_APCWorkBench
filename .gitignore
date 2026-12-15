@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+backups/
+android_dsp_otg/.gradle/
+android_dsp_otg/app/build/
+android_dsp_otg/local.properties
