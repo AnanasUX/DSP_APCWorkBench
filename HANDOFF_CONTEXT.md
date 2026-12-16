@@ -50,6 +50,18 @@ Phát triển công cụ Python GUI (`tool_eq_dsp.py`) tinh chỉnh DSP thông m
 - Trong `threading` + `root.after()`, KHÔNG dùng trực tiếp biến `e` của khối `except` trong `lambda` (gây `NameError` trên Python 3); phải gán `err_msg = str(e)` và truyền qua default arg `lambda m=err_msg: ...`.
 - Giao diện chia đúng 3 tab chuẩn ACPWorkbench: `Audio Module`, `Audio Effect`, `Log`.
 
+## 7. Tiêu chuẩn Target Curve, Gain Staging & Độ động (Fletcher–Munson + 3-Band DRC)
+- **Target Curve:** Sub-Bass/Bass (50–100Hz) `+2` đến `+3.5 dB`; Upper-Bass/Lower-Mid (120–350Hz) kiểm soát ù rền; Mid (500Hz–2.5kHz) mượt rõ lời; Presence (4–7kHz) cắt `-1` đến `-2.5 dB` (Q 2.5–4.0) nếu chói; Air (10–16kHz) `+1` đến `+2.5 dB`.
+- **Gain Staging & Headroom:** Cắt đỉnh cộng hưởng Q hẹp (`3.0–6.0`) trước, hạn chế Boost `<= +4 dB` ở Q rộng (`0.7–1.4`), chừa Headroom `-3` đến `-6 dBFS`, Noise Gate `-68` đến `-75 dB`, Limiter `-1` đến `-3 dBFS`.
+- **Chế độ đánh:** `1.0` (Mono toàn dải + HPF), `1.1` (Mono + Sub LR4 24dB/oct, tùy chọn Đảo pha/Delay), `2.0` (Stereo L/R đối xứng).
+- **Nghe nhỏ (Loudness / Night Mode):** Bù Fletcher–Munson (55–100Hz & 10–14kHz) + Virtual Bass 15–25% + Exciter nhẹ; 3-Band DRC giữ ngưỡng Bass chặt hơn Mid để không kéo tụt giọng hát khi mở lớn.
+- **Kiểm chứng:** So sánh `[A] <-> [B]` ở 3 mức âm lượng: Nhỏ (25%) – Vừa (60%) – Lớn (85–90%) trước khi Lưu Flash (`0xFD`).
+
+## 8. Quy tắc Lean DSP Allocation (Tối ưu MIPS/RAM & Phân tần)
+- **`Out-EQ 0xA8` (Phân tần):** Chế độ `1.1` nạp đúng 3 băng LR4 (Sub HPF + Sub LPF 120–220Hz + Mid/Treble HPF), tắt các băng thừa. Chế độ `1.0` / `2.0` đặt 1 băng HPF bảo vệ củ loa.
+- **`Pre-EQ 0xA7` (Ngân sách 3–5 băng):** Không đặt trùng HPF với `Out-EQ`; chỉ bật tối đa 3–5 băng (cắt ù thùng, lực Bass, rõ Mid, dịu chói/sáng Treble); `f5`–`f9` tắt (`—`).
+- **Chống trùng lặp hiệu ứng:** Mặc định tắt `MV3D`, `MV3D Plus`, `Stereo Widener`, `Low Level Comp`; giữ `MVBass <= 20%` và `Exciter <= 15%` nếu đã cộng trên `Pre-EQ`; luôn giữ `3-Band DRC + Limiter` và `Noise Gate`.
+
 ## 7. Thông số phần cứng thực tế & Giao thức USB HID bổ sung
 - **Loa tham chiếu hiện tại (`Nature Sounds` — Mạch NS140ver2):**
   - USB HID: `VID = 0x8888`, `PID = 0x1719`, `Interface = 4`, `Usage Page = 0xFF00`, `Usage = 0x55AA`, `product_string = "Nature Sounds"`.

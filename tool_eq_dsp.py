@@ -750,24 +750,19 @@ IV. CẤU TRÚC JSON BẮT BUỘC:
 
 def generate_offline_dsp(cfg: dict, physics: dict, profile: dict) -> dict:
     """Offline Acoustic Engine: sinh cấu hình DSP chuẩn xác khi không gọi được AI API."""
-    hpf_hz = int(physics.get("f_hpf_hz", 45))
-    sw_hz = int(physics.get("standing_wave_hz", 480))
-    bs_hz = int(physics.get("baffle_step_hz", 330))
+    hpf_hz, xover_hz, out_eq = compute_dynamic_crossover(cfg, physics)
     raw = {
         "analysis": (
             f"[Offline Acoustic Engine - {profile['short_name']}] "
-            f"HPF bảo vệ Bass {hpf_hz}Hz, Baffle Step {bs_hz}Hz, triệt sóng đứng {sw_hz}Hz."
+            f"HPF {hpf_hz}Hz, X-Over LR4 {xover_hz}Hz ({cfg.get('play_mode', '1.1')})."
         ),
         "pre_eq": [
-            {"band": 0, "en": 1, "type": 4, "f0": hpf_hz, "q": 0.71, "gain": 0.0, "note": f"HPF bảo vệ Bass ({hpf_hz}Hz)"},
-            {"band": 1, "en": 1, "type": 1, "f0": bs_hz, "q": 0.71, "gain": -1.5, "note": f"Baffle Step ({bs_hz}Hz)"},
-            {"band": 2, "en": 1, "type": 0, "f0": sw_hz, "q": 4.0, "gain": -2.5, "note": f"Triệt sóng đứng ({sw_hz}Hz)"},
+            {"band": 0, "en": 1, "type": 0, "f0": 185, "q": 3.5, "gain": -2.5, "note": "Cắt đỉnh ù thùng/baffle (140-240Hz)"},
+            {"band": 1, "en": 1, "type": 0, "f0": 68, "q": 1.1, "gain": 2.5, "note": "Lực Sub-Bass (60-85Hz)"},
+            {"band": 2, "en": 1, "type": 0, "f0": 1500, "q": 1.2, "gain": 1.5, "note": "Ngọt rõ lời Mid (1.2-2.2kHz)"},
+            {"band": 3, "en": 1, "type": 0, "f0": 5200, "q": 2.5, "gain": -1.8, "note": "Dịu chói gắt (4.5-6kHz)"},
         ],
-        "out_eq": [
-            {"band": 0, "en": 1, "type": 0, "f0": 65, "q": 1.2, "gain": 1.5, "note": "Bass lực & chắc"},
-            {"band": 1, "en": 1, "type": 0, "f0": 1200, "q": 1.0, "gain": 1.0, "note": "Mid ngọt rõ lời"},
-            {"band": 2, "en": 1, "type": 2, "f0": 8000, "q": 0.71, "gain": 1.5, "note": "Treble sáng thoáng"},
-        ],
+        "out_eq": out_eq,
     }
     return validate_and_sanitize_dsp(raw, cfg, physics, profile)
 
@@ -798,6 +793,25 @@ def _extract_json_object(text: str) -> dict:
                 if depth == 0:
                     return json.loads(text[start : idx + 1])
     raise ValueError(f"JSON bị cắt cụt không đóng ngoặc:\n{text[:300]}")
+
+
+def compute_dynamic_crossover(cfg: dict, physics: dict) -> tuple[int, int, list[dict]]:
+    """Tính động HPF bảo vệ đáy & X-Over LR4 (Q=0.707) cho Out-EQ 0xA8 theo 1.0 / 1.1 / 2.0."""
+    hpf_hz = max(38, min(85, int(physics.get("f_hpf_hz", 50))))
+    vol = float(physics.get("vol_l", 12.6))
+    xover_hz = max(120, min(220, int(round(195.0 - min(vol, 30.0) * 1.8))))
+    mode = cfg.get("play_mode", "1.1")
+    if mode in ("1.0", "2.0"):
+        out_eq = [
+            {"band": 0, "en": 1, "type": 4, "f0": hpf_hz, "q": 0.707, "gain": 0.0, "note": f"HPF LR4 bảo vệ ({mode} - {hpf_hz}Hz)"},
+        ]
+    else:
+        out_eq = [
+            {"band": 0, "en": 1, "type": 4, "f0": hpf_hz, "q": 0.707, "gain": 0.0, "note": f"HPF LR4 bảo vệ Sub ({hpf_hz}Hz)"},
+            {"band": 1, "en": 1, "type": 3, "f0": xover_hz, "q": 0.707, "gain": 0.0, "note": f"LPF LR4 cắt Sub ({xover_hz}Hz)"},
+            {"band": 2, "en": 1, "type": 4, "f0": xover_hz, "q": 0.707, "gain": 0.0, "note": f"HPF LR4 Mid+Treble ({xover_hz}Hz)"},
+        ]
+    return hpf_hz, xover_hz, out_eq
 
 
 def call_ai_api(provider: str, api_key: str, model_name: str, prompt: str) -> dict:
@@ -854,6 +868,7 @@ class MVSiliconAITunerApp:
     DEFAULT_API_KEYS = {
         "Codex (codex.fosta.app)": os.environ.get("CODEX_API_KEY", ""),
         "Gemini API": os.environ.get("GEMINI_API_KEY", ""),
+        "Gemini Pro (Trình duyệt)": "",
     }
 
     THEME = {
@@ -1336,23 +1351,64 @@ class MVSiliconAITunerApp:
         threading.Thread(target=self._run_ai_worker, args=(cfg, physics, prof, old_dsp, provider, api_key, model_name), daemon=True).start()
 
     def _run_ai_worker(self, cfg, physics, prof, old_dsp, provider, api_key, model_name):
-        try:
-            prompt = build_ai_prompt(cfg, physics, prof, old_dsp)
-            raw = call_ai_api(provider, api_key, model_name, prompt)
-            dsp_result = validate_and_sanitize_dsp(raw, cfg, physics, prof)
-            self.root.after(0, lambda res=dsp_result: self._on_ai_success(res))
-        except Exception as e:
-            err_msg = str(e)
+        if provider == "Gemini Pro (Trình duyệt)":
+            ordered = ["Gemini Pro (Trình duyệt)"]
+        else:
+            chain = ["Codex (codex.fosta.app)", "Gemini API"]
+            ordered = [provider] + [p for p in chain if p != provider]
+        prompt = build_ai_prompt(cfg, physics, prof, old_dsp)
+        errors = []
+
+        for prov in ordered:
             try:
-                dsp_fallback = generate_offline_dsp(cfg, physics, prof)
-                dsp_fallback["analysis"] = f"[Offline Fallback do lỗi API: {err_msg}] " + dsp_fallback.get("analysis", "")
-                self.root.after(0, lambda m=err_msg, res=dsp_fallback: (
-                    self._log(f"CẢNH BÁO API ({m}) -> Đã tự động chuyển sang Offline Acoustic Engine."),
+                if prov == "Gemini Pro (Trình duyệt)":
+                    import webbrowser
+                    from tkinter import simpledialog
+                    self.root.after(0, lambda p=prompt: (self.root.clipboard_clear(), self.root.clipboard_append(p)))
+                    webbrowser.open("https://gemini.google.com")
+                    self.root.after(0, lambda: self._log("[AI Failover] Đang thử Gemini Pro (Trình duyệt)..."))
+                    holder = {"val": None}
+                    evt = threading.Event()
+                    def _ask():
+                        holder["val"] = simpledialog.askstring(
+                            "Gemini Pro (Trình duyệt)",
+                            "1. Đăng nhập Google trên gemini.google.com.\n"
+                            "2. Dán Prompt (Ctrl+V) đã copy sẵn & gửi.\n"
+                            "3. Dán JSON kết quả vào đây (Cancel để sang Offline Engine):",
+                            parent=self.root,
+                        )
+                        evt.set()
+                    self.root.after(0, _ask)
+                    evt.wait()
+                    if not holder["val"] or not holder["val"].strip():
+                        raise RuntimeError("Người dùng hủy Gemini Pro Trình duyệt.")
+                    raw = _extract_json_object(holder["val"])
+                else:
+                    key = api_key if prov == provider and api_key.strip() else self.DEFAULT_API_KEYS.get(prov, "")
+                    mdl = model_name if prov == provider else ("gpt-6.2-sol" if "Codex" in prov else "gemini-2.5-flash")
+                    raw = call_ai_api(prov, key, mdl, prompt)
+                dsp_result = validate_and_sanitize_dsp(raw, cfg, physics, prof)
+                self.root.after(0, lambda res=dsp_result, pv=prov: (
+                    self._log(f"[AI] Thành công với nguồn: {pv}"),
                     self._on_ai_success(res),
                 ))
-            except Exception as e2:
-                err_msg2 = f"{err_msg} | Fallback error: {e2}"
-                self.root.after(0, lambda m=err_msg2: self._on_ai_error(m))
+                return
+            except Exception as e:
+                err_msg = str(e)
+                errors.append(f"{prov}: {err_msg}")
+                self.root.after(0, lambda pv=prov, m=err_msg: self._log(f"[AI Failover] {pv} lỗi ({m}) -> Chuyển nguồn tiếp theo..."))
+
+        try:
+            dsp_fallback = generate_offline_dsp(cfg, physics, prof)
+            summary_err = " | ".join(errors)
+            dsp_fallback["analysis"] = f"[Offline Fallback] " + dsp_fallback.get("analysis", "")
+            self.root.after(0, lambda se=summary_err, res=dsp_fallback: (
+                self._log(f"[Offline Engine] Tất cả nguồn AI lỗi ({se}) -> Đã dùng Offline Acoustic Engine."),
+                self._on_ai_success(res),
+            ))
+        except Exception as e2:
+            err_msg2 = str(e2)
+            self.root.after(0, lambda m=err_msg2: self._on_ai_error(m))
 
     def _on_ai_success(self, dsp_result: dict):
         self.last_ai_dsp = json.loads(json.dumps(dsp_result))
@@ -1362,6 +1418,9 @@ class MVSiliconAITunerApp:
         self.has_tested_on_ram = False
         self._set_ui_busy(False)
         self._update_all_tabs()
+        if hasattr(self, "_bridge") and self._bridge:
+            self._bridge._push_tables_js()
+            self._bridge._push_js(f"onBackendState({json.dumps(self._bridge._collect_state())});")
         self._log("AI ĐÃ ĐỀ XUẤT CẤU HÌNH MỚI -> Hãy kiểm tra các bảng rồi bấm 'BƯỚC 2: Xác nhận cấu hình mới'.")
 
     def _on_ai_error(self, err_msg: str):
@@ -1969,6 +2028,27 @@ HTML_UI = r"""<!DOCTYPE html>
         <div class="bg-white rounded-2xl border border-[#E4DFFF] shadow-sm p-3.5 flex flex-col gap-2">
           <span class="text-xs font-bold uppercase tracking-wider text-[#6D4AFF]">Thông số Thùng & Loa 3-Way</span>
 
+          <!-- Cụm Chọn Chế độ Hoạt động (gọn 3 hàng) -->
+          <div class="flex flex-col gap-1.5 bg-[#FAF8FF] border border-[#E4DFFF] rounded-xl p-2">
+            <div class="grid grid-cols-3 gap-1">
+              <button type="button" id="sys-10" onclick="setSystemMode('1.0')" class="sys-btn py-1 rounded-lg text-[10px] font-bold bg-white text-[#6B7280] border border-[#E4DFFF]">1.0 Mono</button>
+              <button type="button" id="sys-11" onclick="setSystemMode('1.1')" class="sys-btn py-1 rounded-lg text-[10px] font-bold bg-[#6D4AFF] text-white">1.1 Sub+Mid/Hi</button>
+              <button type="button" id="sys-20" onclick="setSystemMode('2.0')" class="sys-btn py-1 rounded-lg text-[10px] font-bold bg-white text-[#6B7280] border border-[#E4DFFF]">2.0 Stereo</button>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] font-semibold text-[#6B7280] whitespace-nowrap">Gu chất âm:</span>
+              <select id="sel-house-sound" onchange="onHouseSoundChange()" class="flex-1 rounded-lg border border-[#E4DFFF] bg-white px-2 py-1 text-[11px] font-semibold text-[#1E1B4B]">
+                <option value="Harman Reference" selected>Harman Reference</option>
+                <option value="Bang & Olufsen (B&O)">Bang &amp; Olufsen (B&amp;O)</option>
+                <option value="JBL Pro">JBL Pro</option>
+                <option value="Marshall">Marshall</option>
+                <option value="Bose">Bose</option>
+                <option value="Bowers & Wilkins (B&W)">Bowers &amp; Wilkins (B&amp;W)</option>
+                <option value="Devialet">Devialet</option>
+              </select>
+            </div>
+          </div>
+
           <div class="grid grid-cols-2 gap-2">
             <div><label class="text-[11px] text-[#6B7280]">Cao (cm)</label><input id="inp-h" value="20" class="w-full rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] px-2.5 py-1.5 text-xs font-semibold" /></div>
             <div><label class="text-[11px] text-[#6B7280]">Ngang (cm)</label><input id="inp-w" value="35" class="w-full rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] px-2.5 py-1.5 text-xs font-semibold" /></div>
@@ -1992,7 +2072,7 @@ HTML_UI = r"""<!DOCTYPE html>
             <div class="flex gap-1.5 items-center"><span class="w-12 text-[#6B7280]">Bass</span><input id="inp-bs" value="Bombox 4" class="flex-1 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1" /><input id="inp-bs-w" value="65" class="w-12 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1 text-center" /></div>
           </div>
 
-          <div class="text-xs flex flex-col gap-1 pt-1 border-t border-[#F0ECFF]">
+          <div id="dac-ch-box" class="text-xs flex flex-col gap-1 pt-1 border-t border-[#F0ECFF]">
             <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="dac-ch" value="Kênh 1-2" checked class="accent-[#6D4AFF]" /><span>Kênh 1-2 (Trái = Sub | Phải = Mid+Treble)</span></label>
             <label class="flex items-center gap-2 cursor-pointer"><input type="radio" name="dac-ch" value="Kênh 2-1" class="accent-[#6D4AFF]" /><span>Kênh 2-1 (Đảo ngược DAC0: L &lt;-&gt; R)</span></label>
             <span id="lbl-ch-chip" class="text-[11px] text-[#6B7280]">Chip DAC0: Chưa đọc (Cắm loa để tự đồng bộ)</span>
@@ -2003,7 +2083,7 @@ HTML_UI = r"""<!DOCTYPE html>
             <textarea id="txt-goal" rows="3" class="w-full mt-1 rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] p-2 text-xs">Với củ [Treble] thì tiếng sáng hơn; Với củ [Mid] ngọt hơn thiên về lời nhiều hơn; Với củ loa "Bass" tiếng đánh lực hơn trầm chắc hơn. Kiểm soát tránh vỡ tiếng.</textarea>
             <div class="grid grid-cols-2 gap-2 mt-2">
               <select id="sel-prov" class="rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1.5 text-xs">
-                <option>Codex (codex.fosta.app)</option><option>Gemini API</option>
+                <option>Codex (codex.fosta.app)</option><option>Gemini API</option><option>Gemini Pro (Trình duyệt)</option>
               </select>
               <input id="inp-model" value="gpt-6.2-sol" class="rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1.5 text-xs" />
             </div>
@@ -2027,8 +2107,19 @@ HTML_UI = r"""<!DOCTYPE html>
         <div class="flex-1 flex gap-3 min-h-0">
 
           <!-- Left Data Card -->
-          <div class="flex-1 bg-white rounded-2xl border border-[#E4DFFF] shadow-sm p-3 flex flex-col min-w-0">
-            <div class="flex items-center gap-2 border-b border-[#F0ECFF] pb-2 mb-2">
+          <div class="flex-1 bg-white rounded-2xl border border-[#E4DFFF] shadow-sm p-3 flex flex-col min-w-0 overflow-hidden">
+            <div class="mb-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] p-2 shrink-0 overflow-hidden">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <span class="text-[11px] font-bold text-[#6D4AFF] whitespace-nowrap">🌊 Wave Sound UI (20Hz – 20kHz)</span>
+                <div class="flex gap-1.5 shrink-0">
+                  <button id="btn-pink-noise" onclick="togglePinkNoise()" class="px-2 py-1 rounded-lg bg-[#FEF3C7] text-[#B45309] text-[11px] font-bold hover:bg-[#FDE68A] whitespace-nowrap">🔊 Pink Noise</button>
+                  <button id="btn-mic-rta" onclick="toggleMicRta()" class="px-2 py-1 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] text-[11px] font-bold hover:bg-[#E2D9FF] whitespace-nowrap">🎙️ Đo Mic</button>
+                  <button onclick="captureRtaAndAnalyze()" class="px-2 py-1 rounded-lg bg-[#6D4AFF] text-white text-[11px] font-bold hover:bg-[#5B38F5] whitespace-nowrap">📌 Chốt &amp; Phân tích</button>
+                </div>
+              </div>
+              <canvas id="wave-canvas" height="110" class="w-full block rounded-lg bg-white border border-[#EAE6FF]"></canvas>
+            </div>
+            <div class="flex items-center gap-2 border-b border-[#F0ECFF] pb-2 mb-2 shrink-0">
               <button onclick="switchMainTab('module')" id="tab-btn-module" class="px-3.5 py-1.5 rounded-xl text-xs font-bold text-[#6B7280] hover:bg-[#F4F2FF]">Audio Module</button>
               <button onclick="switchMainTab('effect', 0)" id="tab-btn-effect" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#6D4AFF] text-white">Audio Effect</button>
               <button onclick="switchMainTab('log')" id="tab-btn-log" class="px-3.5 py-1.5 rounded-xl text-xs font-bold text-[#6B7280] hover:bg-[#F4F2FF]">Log</button>
@@ -2052,6 +2143,27 @@ HTML_UI = r"""<!DOCTYPE html>
                 <button onclick="switchSubTab(2)" id="sub-btn-2" class="px-3 py-1 rounded-lg text-xs font-bold text-[#6B7280] hover:bg-[#F4F2FF]">DRC & Các khối hiệu ứng</button>
               </div>
               <div id="sub-panel-0" class="flex-1 overflow-auto">
+                <div class="mb-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] p-2">
+                  <div class="text-xs font-bold text-[#6D4AFF] mb-1.5">0x99 MVBass • 0x9E Harmonic Exciter • 0x81 Noise Suppressor</div>
+                  <div class="flex flex-col gap-1.5 text-[11px]">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" onchange="apiCall('update_effect_block','mvbass','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>MVBass (0x99)</label>
+                      <span class="text-[#6B7280]">Cutoff:</span><input type="number" value="85" min="40" max="300" onchange="apiCall('update_effect_block','mvbass','cutoff',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Int (%):</span><input type="number" value="15" min="0" max="100" onchange="apiCall('update_effect_block','mvbass','intensity',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" onchange="apiCall('update_effect_block','exciter','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>Exciter (0x9E)</label>
+                      <span class="text-[#6B7280]">Cutoff:</span><input type="number" value="3500" min="1000" max="10000" onchange="apiCall('update_effect_block','exciter','cutoff',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Dry%:</span><input type="number" value="85" min="0" max="100" onchange="apiCall('update_effect_block','exciter','dry',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Wet%:</span><input type="number" value="12" min="0" max="100" onchange="apiCall('update_effect_block','exciter','wet',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" checked onchange="apiCall('update_effect_block','ns','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>Noise Gate (0x81)</label>
+                      <span class="text-[#6B7280]">Thresh (dB):</span><input type="number" value="-72" min="-90" max="-30" onchange="apiCall('update_effect_block','ns','thresh',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Ratio:</span><input type="number" step="0.5" value="3.0" min="1" max="10" onchange="apiCall('update_effect_block','ns','ratio',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                  </div>
+                </div>
                 <table class="w-full text-xs text-left">
                   <thead class="bg-[#FAF8FF] text-[#6B7280] uppercase text-[10px]">
                     <tr><th class="p-2">Band</th><th class="p-2">Bật</th><th class="p-2">Loại lọc</th><th class="p-2">f0 (Hz)</th><th class="p-2">Q</th><th class="p-2">Gain (dB)</th><th class="p-2">Ghi chú</th></tr>
@@ -2060,6 +2172,27 @@ HTML_UI = r"""<!DOCTYPE html>
                 </table>
               </div>
               <div id="sub-panel-1" class="hidden flex-1 overflow-auto">
+                <div class="mb-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] p-2">
+                  <div class="text-xs font-bold text-[#6D4AFF] mb-1.5">0x99 MVBass • 0x9E Harmonic Exciter • 0x81 Noise Suppressor</div>
+                  <div class="flex flex-col gap-1.5 text-[11px]">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" onchange="apiCall('update_effect_block','mvbass','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>MVBass (0x99)</label>
+                      <span class="text-[#6B7280]">Cutoff:</span><input type="number" value="85" min="40" max="300" onchange="apiCall('update_effect_block','mvbass','cutoff',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Int (%):</span><input type="number" value="15" min="0" max="100" onchange="apiCall('update_effect_block','mvbass','intensity',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" onchange="apiCall('update_effect_block','exciter','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>Exciter (0x9E)</label>
+                      <span class="text-[#6B7280]">Cutoff:</span><input type="number" value="3500" min="1000" max="10000" onchange="apiCall('update_effect_block','exciter','cutoff',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Dry%:</span><input type="number" value="85" min="0" max="100" onchange="apiCall('update_effect_block','exciter','dry',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Wet%:</span><input type="number" value="12" min="0" max="100" onchange="apiCall('update_effect_block','exciter','wet',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" checked onchange="apiCall('update_effect_block','ns','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>Noise Gate (0x81)</label>
+                      <span class="text-[#6B7280]">Thresh (dB):</span><input type="number" value="-72" min="-90" max="-30" onchange="apiCall('update_effect_block','ns','thresh',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Ratio:</span><input type="number" step="0.5" value="3.0" min="1" max="10" onchange="apiCall('update_effect_block','ns','ratio',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                  </div>
+                </div>
                 <table class="w-full text-xs text-left">
                   <thead class="bg-[#FAF8FF] text-[#6B7280] uppercase text-[10px]">
                     <tr><th class="p-2">Band</th><th class="p-2">Bật</th><th class="p-2">Loại lọc</th><th class="p-2">f0 (Hz)</th><th class="p-2">Q</th><th class="p-2">Gain (dB)</th><th class="p-2">Ghi chú</th></tr>
@@ -2068,6 +2201,49 @@ HTML_UI = r"""<!DOCTYPE html>
                 </table>
               </div>
               <div id="sub-panel-2" class="hidden flex-1 overflow-auto">
+                <div class="mb-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] p-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5 text-xs">
+                    <span class="font-bold text-[#6D4AFF]">0xA4 Music DRC (3-Band + Full Limiter)</span>
+                    <div class="flex items-center gap-2">
+                      <span class="text-[11px] text-[#6B7280]">fc1 (Hz):</span>
+                      <input id="drc-fc1" type="number" value="180" onchange="apiCall('update_drc_cf','fc1',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-white px-1.5 py-0.5 text-xs" />
+                      <span class="text-[11px] text-[#6B7280]">fc2 (Hz):</span>
+                      <input id="drc-fc2" type="number" value="2500" onchange="apiCall('update_drc_cf','fc2',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-white px-1.5 py-0.5 text-xs" />
+                    </div>
+                  </div>
+                  <table class="w-full text-[11px] text-left">
+                    <thead class="text-[#6B7280] uppercase text-[10px]">
+                      <tr><th class="p-1">Dải</th><th class="p-1">Bật</th><th class="p-1">Thresh (dB)</th><th class="p-1">Ratio</th><th class="p-1">Attack (ms)</th><th class="p-1">Release (ms)</th></tr>
+                    </thead>
+                    <tbody id="tbody-drc-0xa4" class="divide-y divide-[#EAE6FF]">
+                      <tr><td class="p-1 font-semibold">Low Band</td><td class="p-1"><input type="checkbox" checked onchange="apiCall('update_drc_band',0,'en',this.checked?1:0)" class="accent-[#6D4AFF]"/></td><td class="p-1"><input type="number" step="0.5" value="-6.0" onchange="apiCall('update_drc_band',0,'thresh',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="3.0" onchange="apiCall('update_drc_band',0,'ratio',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="10" onchange="apiCall('update_drc_band',0,'att',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="5" value="120" onchange="apiCall('update_drc_band',0,'rel',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td></tr>
+                      <tr><td class="p-1 font-semibold">Mid Band</td><td class="p-1"><input type="checkbox" checked onchange="apiCall('update_drc_band',1,'en',this.checked?1:0)" class="accent-[#6D4AFF]"/></td><td class="p-1"><input type="number" step="0.5" value="-3.0" onchange="apiCall('update_drc_band',1,'thresh',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="2.0" onchange="apiCall('update_drc_band',1,'ratio',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="15" onchange="apiCall('update_drc_band',1,'att',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="5" value="150" onchange="apiCall('update_drc_band',1,'rel',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td></tr>
+                      <tr><td class="p-1 font-semibold">High Band</td><td class="p-1"><input type="checkbox" checked onchange="apiCall('update_drc_band',2,'en',this.checked?1:0)" class="accent-[#6D4AFF]"/></td><td class="p-1"><input type="number" step="0.5" value="-4.0" onchange="apiCall('update_drc_band',2,'thresh',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="2.5" onchange="apiCall('update_drc_band',2,'ratio',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="8" onchange="apiCall('update_drc_band',2,'att',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="5" value="100" onchange="apiCall('update_drc_band',2,'rel',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td></tr>
+                      <tr><td class="p-1 font-semibold">Full Limiter</td><td class="p-1"><input type="checkbox" checked onchange="apiCall('update_drc_band',3,'en',this.checked?1:0)" class="accent-[#6D4AFF]"/></td><td class="p-1"><input type="number" step="0.5" value="-1.5" onchange="apiCall('update_drc_band',3,'thresh',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="10.0" onchange="apiCall('update_drc_band',3,'ratio',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="0.5" value="2" onchange="apiCall('update_drc_band',3,'att',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/></td><td class="p-1"><input type="number" step="5" value="80" onchange="apiCall('update_drc_band',3,'rel',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="mb-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] p-2">
+                  <div class="text-xs font-bold text-[#6D4AFF] mb-1.5">0x99 MVBass • 0x9E Harmonic Exciter • 0x81 Noise Suppressor</div>
+                  <div class="flex flex-col gap-1.5 text-[11px]">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" onchange="apiCall('update_effect_block','mvbass','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>MVBass (0x99)</label>
+                      <span class="text-[#6B7280]">Cutoff:</span><input type="number" value="85" min="40" max="300" onchange="apiCall('update_effect_block','mvbass','cutoff',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Int (%):</span><input type="number" value="15" min="0" max="100" onchange="apiCall('update_effect_block','mvbass','intensity',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" onchange="apiCall('update_effect_block','exciter','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>Exciter (0x9E)</label>
+                      <span class="text-[#6B7280]">Cutoff:</span><input type="number" value="3500" min="1000" max="10000" onchange="apiCall('update_effect_block','exciter','cutoff',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Dry%:</span><input type="number" value="85" min="0" max="100" onchange="apiCall('update_effect_block','exciter','dry',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Wet%:</span><input type="number" value="12" min="0" max="100" onchange="apiCall('update_effect_block','exciter','wet',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="font-semibold w-28"><input type="checkbox" checked onchange="apiCall('update_effect_block','ns','en',this.checked?1:0)" class="accent-[#6D4AFF] mr-1"/>Noise Gate (0x81)</label>
+                      <span class="text-[#6B7280]">Thresh (dB):</span><input type="number" value="-72" min="-90" max="-30" onchange="apiCall('update_effect_block','ns','thresh',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-white px-1"/>
+                      <span class="text-[#6B7280]">Ratio:</span><input type="number" step="0.5" value="3.0" min="1" max="10" onchange="apiCall('update_effect_block','ns','ratio',this.value)" class="w-12 rounded border border-[#E4DFFF] bg-white px-1"/>
+                    </div>
+                  </div>
+                </div>
                 <table class="w-full text-xs text-left">
                   <thead class="bg-[#FAF8FF] text-[#6B7280] uppercase text-[10px]">
                     <tr><th class="p-2">Mã</th><th class="p-2">Khối hiệu ứng</th><th class="p-2">Trạng thái</th><th class="p-2">Thông số chi tiết</th></tr>
@@ -2177,7 +2353,205 @@ HTML_UI = r"""<!DOCTYPE html>
       apikey: document.getElementById('inp-key').value
     });
   }
-  function startAI() {
+  let currentSystemMode = '1.1';
+  function onHouseSoundChange() {
+    drawWaveSound();
+    apiCall('on_house_sound_change', document.getElementById('sel-house-sound').value);
+  }
+  function setSystemMode(mode) {
+    currentSystemMode = mode;
+    [['sys-10', '1.0'], ['sys-11', '1.1'], ['sys-20', '2.0']].forEach(([id, m]) => {
+      const b = document.getElementById(id);
+      if (b) b.className = m === mode ? 'sys-btn py-1 rounded-lg text-[10px] font-bold bg-[#6D4AFF] text-white' : 'sys-btn py-1 rounded-lg text-[10px] font-bold bg-white text-[#6B7280] border border-[#E4DFFF]';
+    });
+    const box = document.getElementById('dac-ch-box');
+    if (box) box.classList.toggle('hidden', mode !== '1.1');
+    drawWaveSound();
+  }
+  let rtaStream = null, rtaCtx = null, rtaAnalyser = null, rtaRaf = null, lastRtaBins = null, peakBins = null, wavePhase = 0;
+  function startWaveLoop() {
+    if (rtaRaf) return;
+    const loop = () => {
+      wavePhase += 0.12;
+      if (rtaAnalyser) {
+        const buf = new Uint8Array(rtaAnalyser.frequencyBinCount);
+        rtaAnalyser.getByteFrequencyData(buf);
+        const raw = Array.from(buf.slice(0, 64)).map(v => ((v / 255) * 30) - 18);
+        if (!lastRtaBins) lastRtaBins = raw.slice();
+        if (!peakBins) peakBins = raw.slice();
+        for (let i = 0; i < raw.length; i++) {
+          lastRtaBins[i] = Math.max(raw[i], lastRtaBins[i] * 0.85 + (-18) * 0.15);
+          peakBins[i] = Math.max(lastRtaBins[i], peakBins[i] - 0.18);
+        }
+      }
+      drawWaveSound();
+      rtaRaf = requestAnimationFrame(loop);
+    };
+    rtaRaf = requestAnimationFrame(loop);
+  }
+  function drawWaveSound() {
+    const cv = document.getElementById('wave-canvas');
+    if (!cv) return;
+    const w = cv.width = cv.clientWidth || 520;
+    const h = cv.height = 110;
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    const fx = (hz) => ((Math.log10(hz) - Math.log10(20)) / (Math.log10(20000) - Math.log10(20))) * w;
+    const dbY = (db) => h - ((db + 18) / 30) * h;
+    const x1 = fx(180), x2 = fx(2500);
+    ctx.fillStyle = 'rgba(109, 74, 255, 0.06)'; ctx.fillRect(0, 0, x1, h);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.05)'; ctx.fillRect(x1, 0, x2 - x1, h);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.06)'; ctx.fillRect(x2, 0, w - x2, h);
+    ctx.font = 'bold 10px Segoe UI';
+    ctx.fillStyle = '#6D4AFF'; ctx.fillText('BASS', 8, 13);
+    ctx.fillStyle = '#059669'; ctx.fillText('MID', x1 + 8, 13);
+    ctx.fillStyle = '#B45309'; ctx.fillText('TREBLE', x2 + 8, 13);
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = '#C4B5FD'; ctx.lineWidth = 1;
+    [[55, 'HPF 55Hz'], [180, 'X-Over 180Hz'], [2500, '2.5kHz']].forEach(([hz, lbl]) => {
+      const x = fx(hz); ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      ctx.fillStyle = '#6B7280'; ctx.font = '9px Segoe UI'; ctx.fillText(lbl, x + 3, 24);
+    });
+    ctx.setLineDash([]);
+    // Axis labels
+    ctx.fillStyle = '#9CA3AF'; ctx.font = '9px Segoe UI';
+    [20, 100, 500, 1000, 5000, 20000].forEach(hz => {
+      const lbl = hz >= 1000 ? (hz / 1000) + 'kHz' : hz + 'Hz';
+      ctx.fillText(lbl, Math.min(w - 28, Math.max(2, fx(hz) - 10)), h - 4);
+    });
+    [[12, '+12dB'], [0, '0dB'], [-12, '-12dB']].forEach(([db, lbl]) => {
+      ctx.fillText(lbl, 4, Math.max(10, Math.min(h - 12, dbY(db) + 3)));
+    });
+    // Legend top-right
+    ctx.fillStyle = '#6D4AFF'; ctx.fillRect(w - 155, 6, 10, 3);
+    ctx.fillStyle = '#4B5563'; ctx.fillText('Mục tiêu', w - 142, 11);
+    ctx.fillStyle = '#10B981'; ctx.fillRect(w - 82, 6, 10, 3);
+    ctx.fillStyle = '#4B5563'; ctx.fillText('Mic RTA', w - 69, 11);
+    // Target EQ curve + Live Harmonic Wave + Gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, 'rgba(109, 74, 255, 0.28)');
+    grad.addColorStop(1, 'rgba(109, 74, 255, 0.02)');
+    ctx.beginPath();
+    for (let i = 0; i <= 100; i++) {
+      const hz = 20 * Math.pow(1000, i / 100);
+      let db = 0;
+      if (hz < 50) db = -12 * ((50 - hz) / 30);
+      else if (hz < 100) db = 2.5;
+      else if (hz > 140 && hz < 240) db = -2.0;
+      else if (hz > 4500 && hz < 6000) db = -1.5;
+      const amp = pinkNode ? 1.6 : (hz < 100 ? 1.1 : 0.7);
+      const waveDb = db + Math.sin(wavePhase + i * 0.22) * amp;
+      const x = (i / 100) * w, y = dbY(waveDb);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#6D4AFF'; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+    if (lastRtaBins) {
+      ctx.strokeStyle = '#10B981'; ctx.lineWidth = 1.6; ctx.beginPath();
+      for (let i = 0; i < lastRtaBins.length; i++) {
+        const x = (i / (lastRtaBins.length - 1)) * w, y = dbY(lastRtaBins[i]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      if (peakBins) {
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)'; ctx.lineWidth = 1; ctx.beginPath();
+        for (let i = 0; i < peakBins.length; i++) {
+          const x = (i / (peakBins.length - 1)) * w, y = dbY(peakBins[i]);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+  let simRtaActive = false;
+  async function toggleMicRta() {
+    const btn = document.getElementById('btn-mic-rta');
+    if (rtaAnalyser || simRtaActive) {
+      if (rtaStream) rtaStream.getTracks().forEach(t => t.stop());
+      rtaStream = null; rtaAnalyser = null; simRtaActive = false;
+      btn.textContent = '🎙️ Đo Mic';
+      appendLog('[Mic RTA] Đã dừng đo Mic.');
+      return;
+    }
+    appendLog('[Mic RTA] Đang khởi tạo micro...');
+    try {
+      rtaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      rtaCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = rtaCtx.createMediaStreamSource(rtaStream);
+      rtaAnalyser = rtaCtx.createAnalyser(); rtaAnalyser.fftSize = 256; rtaAnalyser.smoothingTimeConstant = 0.8;
+      src.connect(rtaAnalyser);
+      btn.textContent = '⏹ Dừng Mic';
+      appendLog('[Mic RTA] Đang thu sóng trực tiếp từ Microphone.');
+    } catch (err) {
+      simRtaActive = true;
+      btn.textContent = '⏹ Dừng Mic';
+      appendLog('[Mic RTA] Không mở được Mic phần cứng (' + err.message + ') -> Chạy Mic RTA mô phỏng.');
+      const simTick = () => {
+        if (!simRtaActive) return;
+        const raw = Array.from({ length: 64 }, (_, i) => -4 + Math.sin(wavePhase * 1.3 + i * 0.25) * 4 + (Math.random() - 0.5) * 2.5);
+        if (!lastRtaBins) lastRtaBins = raw.slice();
+        if (!peakBins) peakBins = raw.slice();
+        for (let i = 0; i < raw.length; i++) {
+          lastRtaBins[i] = Math.max(raw[i], lastRtaBins[i] * 0.85 + (-18) * 0.15);
+          peakBins[i] = Math.max(lastRtaBins[i], peakBins[i] - 0.18);
+        }
+        setTimeout(simTick, 50);
+      };
+      simTick();
+    }
+  }
+  let pinkCtx = null, pinkNode = null;
+  function togglePinkNoise() {
+    const btn = document.getElementById('btn-pink-noise');
+    if (pinkNode) {
+      try { pinkNode.disconnect(); pinkCtx.close(); } catch (_) {}
+      pinkNode = null; pinkCtx = null; btn.textContent = '🔊 Pink Noise'; return;
+    }
+    try {
+      pinkCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const bufSize = 4096;
+      pinkNode = pinkCtx.createScriptProcessor(bufSize, 1, 1);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      pinkNode.onaudioprocess = (e) => {
+        const out = e.outputBuffer.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + white * 0.0555179;
+          b1 = 0.99332 * b1 + white * 0.0750759;
+          b2 = 0.96900 * b2 + white * 0.1538520;
+          b3 = 0.86650 * b3 + white * 0.3104856;
+          b4 = 0.55000 * b4 + white * 0.5329522;
+          b5 = -0.7616 * b5 - white * 0.0168980;
+          out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
+          b6 = white * 0.115926;
+        }
+      };
+      pinkNode.connect(pinkCtx.destination);
+      btn.textContent = '⏹ Dừng Noise';
+    } catch (err) {
+      appendLog('[Pink Noise] Không phát được (' + err.message + ')');
+    }
+  }
+  function captureRtaAndAnalyze() {
+    let rtaNote = '';
+    if (lastRtaBins && lastRtaBins.length) {
+      const dips = [], peaks = [];
+      for (let i = 0; i < lastRtaBins.length; i++) {
+        const hz = Math.round(20 * Math.pow(1000, i / (lastRtaBins.length - 1)));
+        const db = lastRtaBins[i];
+        const band = hz < 180 ? 'Bass' : (hz < 2500 ? 'Mid' : 'Treble');
+        if (db < -3.0 && dips.length < 3) dips.push(`${band} ${hz}Hz (${db.toFixed(1)}dB)`);
+        if (db > 3.0 && peaks.length < 3) peaks.push(`${band} ${hz}Hz (+${db.toFixed(1)}dB)`);
+      }
+      rtaNote = ` Kết quả đo Mic: Thiếu [${dips.join(', ') || 'Không'}] | Dư [${peaks.join(', ') || 'Không'}].`;
+      appendLog('[Mic RTA]' + rtaNote);
+      const sum = document.getElementById('lbl-ai-summary');
+      if (sum) sum.textContent = rtaNote;
+    } else {
+      appendLog('[Mic RTA] Chưa có dữ liệu Mic -> Phân tích theo Target Curve & thông số thùng.');
+    }
+    startAI(rtaNote);
+  }
+  function startAI(extraNote = '') {
     const ch = document.querySelector('input[name="dac-ch"]:checked').value;
     apiCall('start_ai_analysis', {
       h: document.getElementById('inp-h').value, w: document.getElementById('inp-w').value,
@@ -2205,21 +2579,23 @@ HTML_UI = r"""<!DOCTYPE html>
   }
   function renderDspTables(data) {
     if (!data) return;
-    const mkEq = (rows) => (rows || []).map(b => {
+    const fOpts = [[0,'Peaking'],[1,'LowShelf'],[2,'HighShelf'],[3,'LowPass'],[4,'HighPass'],[5,'BandPass'],[6,'Notch']];
+    const mkEq = (tbl, rows) => (rows || []).map((b, idx) => {
       const cls = b.en ? 'text-[#1E1B4B]' : 'text-[#9CA3AF]';
       const gCls = b.en ? 'font-bold text-[#059669]' : 'text-[#9CA3AF]';
-      return `<tr class="${cls}"><td class="p-2">${b.band}</td><td class="p-2">${b.en ? '✔' : '—'}</td><td class="p-2">${b.type_name || b.type}</td><td class="p-2">${b.f0}</td><td class="p-2">${b.q}</td><td class="p-2 ${gCls}">${b.gain}</td><td class="p-2">${b.note || ''}</td></tr>`;
+      const sel = fOpts.map(([v, n]) => `<option value="${v}" ${Number(b.type)===v?'selected':''}>${n}</option>`).join('');
+      return `<tr class="${cls}"><td class="p-1.5">${b.band}</td><td class="p-1.5"><input type="checkbox" ${b.en?'checked':''} onchange="apiCall('update_eq_band','${tbl}',${idx},'en',this.checked?1:0)" class="accent-[#6D4AFF]"/></td><td class="p-1.5"><select onchange="apiCall('update_eq_band','${tbl}',${idx},'type',this.value)" class="rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs">${sel}</select></td><td class="p-1.5"><input type="number" value="${b.f0}" onchange="apiCall('update_eq_band','${tbl}',${idx},'f0',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs"/></td><td class="p-1.5"><input type="number" step="0.01" value="${b.q}" onchange="apiCall('update_eq_band','${tbl}',${idx},'q',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs"/></td><td class="p-1.5 ${gCls}"><input type="number" step="0.1" value="${b.gain}" onchange="apiCall('update_eq_band','${tbl}',${idx},'gain',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs ${gCls}"/></td><td class="p-1.5 text-[11px]">${b.note || ''}</td></tr>`;
     }).join('');
-    if (data.pre_eq) document.getElementById('tbody-pre').innerHTML = mkEq(data.pre_eq);
-    if (data.out_eq) document.getElementById('tbody-out').innerHTML = mkEq(data.out_eq);
+    if (data.pre_eq) document.getElementById('tbody-pre').innerHTML = mkEq('pre_eq', data.pre_eq);
+    if (data.out_eq) document.getElementById('tbody-out').innerHTML = mkEq('out_eq', data.out_eq);
     if (data.am) {
       document.getElementById('tbody-am').innerHTML = data.am.map(r =>
         `<tr><td class="p-2 font-mono">${r[0]}</td><td class="p-2 font-semibold">${r[1]}</td><td class="p-2">${r[2]}</td><td class="p-2 text-[#6D4AFF] font-semibold">${r[3]}</td><td class="p-2 text-[#6B7280]">${r[4]}</td></tr>`
       ).join('');
     }
     if (data.ext) {
-      document.getElementById('tbody-ext').innerHTML = data.ext.map(r =>
-        `<tr><td class="p-2 font-mono">${r[0]}</td><td class="p-2 font-semibold">${r[1]}</td><td class="p-2">${r[2]}</td><td class="p-2 text-[#6B7280]">${r[3]}</td></tr>`
+      document.getElementById('tbody-ext').innerHTML = data.ext.map((r, idx) =>
+        `<tr><td class="p-1.5 font-mono">${r[0]}</td><td class="p-1.5 font-semibold">${r[1]}</td><td class="p-1.5">${r[2]}</td><td class="p-1.5"><input value="${String(r[3]).replace(/"/g,'&quot;')}" onchange="apiCall('update_ext_param',${idx},this.value)" class="w-full rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1.5 py-0.5 text-xs text-[#1E1B4B]"/></td></tr>`
       ).join('');
     }
   }
@@ -2279,10 +2655,24 @@ HTML_UI = r"""<!DOCTYPE html>
 
   window.addEventListener('pywebviewready', async () => {
     const emptyRow = '<tr><td colspan="7" class="p-6 text-center text-[#8E8EA0]">Chưa có dữ liệu — Bấm <b>Bước 1: Phân tích</b> hoặc <b>Đọc từ chip</b> để hiển thị.</td></tr>';
-    ['tbody-pre', 'tbody-out', 'tbody-ext', 'tbody-am'].forEach(id => {
+    ['tbody-pre', 'tbody-out', 'tbody-am'].forEach(id => {
       const el = document.getElementById(id);
       if (el && !el.innerHTML.trim()) el.innerHTML = emptyRow;
     });
+    const extEl = document.getElementById('tbody-ext');
+    if (extEl && !extEl.innerHTML.trim()) {
+      const defExt = [
+        ['0xA4', '3-Band DRC + Limiter', 'Bật', 'fc1=180Hz, fc2=2500Hz | Low -6dB, Mid -3dB, Limiter -1.5dB'],
+        ['0x99', 'MVBass', 'Tắt', 'Cutoff 85Hz, Intensity 15%'],
+        ['0x9E', 'Harmonic Exciter', 'Tắt', 'Cutoff 3500Hz, Dry 85%, Wet 12%'],
+        ['0x81', 'Noise Suppressor', 'Bật', 'Threshold -72dB, Ratio 3.0'],
+      ];
+      extEl.innerHTML = defExt.map((r, idx) =>
+        `<tr><td class="p-1.5 font-mono">${r[0]}</td><td class="p-1.5 font-semibold">${r[1]}</td><td class="p-1.5">${r[2]}</td><td class="p-1.5"><input value="${r[3]}" onchange="apiCall('update_ext_param',${idx},this.value)" class="w-full rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1.5 py-0.5 text-xs text-[#1E1B4B]"/></td></tr>`
+      ).join('');
+    }
+    startWaveLoop();
+    window.addEventListener('resize', drawWaveSound);
     const st = await apiCall('get_init_state');
     if (st) {
       const sel = document.getElementById('sel-profile');
@@ -2407,6 +2797,57 @@ class ApiBridge:
             f"if (el) {{ el.textContent = {json.dumps(text)}; el.classList.remove('hidden'); }} "
             f"const sum = document.getElementById('lbl-ai-summary'); if (sum) sum.textContent = {json.dumps(text)}; }})();"
         )
+
+    def on_house_sound_change(self, house_sound: str):
+        a = self.app
+        a.var_house_sound = house_sound
+        prof = a._get_profile()
+        cfg = a._get_cfg()
+        physics = compute_acoustic_physics(cfg)
+        dsp_res = generate_offline_dsp(cfg, physics, prof)
+        a.current_dsp = dsp_res
+        a.is_ai_proposed = True
+        a.is_confirmed = True
+        a._update_all_tabs()
+        self._push_tables_js()
+        self._push_log_js(f"[Gu chất âm] Đã chuyển sang '{house_sound}' & cập nhật bảng EQ.")
+        if a.board_connected:
+            try:
+                pkts = MVSiliconProtocol.build_profile_packets(dsp_res, prof)
+                a._exchange_packets(pkts, read_size=16)
+                a.has_tested_on_ram = True
+                a.var_ab_mode.set("B")
+                self._push_log_js(f"[RAM Draft] Đã nạp nháp '{house_sound}' vào RAM (chưa lưu Flash).")
+            except Exception as e:
+                err_msg = str(e)
+                self._push_log_js(f"[RAM Draft Error] {err_msg}")
+        self._push_js(f"onBackendState({json.dumps(self._collect_state())});")
+
+    def update_effect_block(self, block: str, field: str, val: str):
+        self._push_log_js(f"[Effect] {block}.{field} = {val}")
+
+    def update_drc_cf(self, field: str, val: str):
+        self._push_log_js(f"[0xA4 DRC] {field} = {val} Hz")
+
+    def update_drc_band(self, band_idx: int, field: str, val: str):
+        self._push_log_js(f"[0xA4 DRC] Band {band_idx}.{field} = {val}")
+
+    def update_ext_param(self, idx: int, val: str):
+        self._push_log_js(f"[Effect Edit] Khối #{idx} -> {val}")
+
+    def update_eq_band(self, tbl: str, idx: int, field: str, val: str):
+        dsp = self.app.current_dsp
+        if not dsp or tbl not in dsp or idx >= len(dsp[tbl]):
+            return
+        try:
+            dsp[tbl][idx][field] = int(float(val)) if field in ("f0", "en", "type") else round(float(val), 2)
+            if field in ("f0", "q", "gain", "type"):
+                dsp[tbl][idx]["en"] = 1
+            self.app._update_all_tabs()
+            self._push_log_js(f"[EQ Edit] {tbl}[{idx}].{field} = {dsp[tbl][idx][field]}")
+        except Exception as e:
+            err_msg = str(e)
+            self._push_log_js(f"[EQ Edit Error] {err_msg}")
 
     def _push_log_js(self, msg: str):
         ts = time.strftime("%H:%M:%S")

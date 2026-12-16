@@ -20,9 +20,9 @@
             android:layout_height="38dp"
             android:background="#FFFFFF"
             android:gravity="center"
-            android:text="N"
-            android:textColor="#6D4AFF"
-            android:textSize="20sp"
+            android:text="A"
+            android:textColor="#F59E0B"
+            android:textSize="22sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -35,7 +35,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Nexta"
+                android:text="ANX MVSilicon AI DSP"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -53,11 +53,23 @@
             android:layout_height="wrap_content"
             android:background="#5532F7"
             android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
-            android:text="Nexta DSP Tool v2.39.9"
+            android:paddingVertical="5dp"
+            android:text="👑 ANX DSP Tool v2.39.9"
             android:textColor="#FFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnToggleSpecs"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="⚙"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp" />
     </LinearLayout>
 
     <ScrollView
@@ -65,21 +77,20 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:fillViewport="true"
-        android:padding="14dp">
+        android:padding="12dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingBottom="20dp">
+            android:orientation="vertical">
 
             <!-- HERO CARD -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
+                android:layout_marginBottom="10dp"
                 app:cardBackgroundColor="#FFFFFF"
-                app:cardCornerRadius="20dp"
+                app:cardCornerRadius="18dp"
                 app:cardElevation="2dp"
                 app:strokeColor="#E2DCFF"
                 app:strokeWidth="1dp">
@@ -87,87 +98,68 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="16dp">
+                    android:orientation="vertical"
+                    android:padding="12dp">
 
                     <LinearLayout
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
                         <TextView
-                            android:layout_width="wrap_content"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="#EFEAFF"
+                            android:gravity="center"
+                            android:text="🔌"
+                            android:textSize="20sp" />
+
+                        <TextView
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:text="ANX MVSilicon AI DSP (USB OTG)"
+                            android:layout_marginHorizontal="10dp"
+                            android:layout_weight="1"
+                            android:text="ANX MVSilicon AI DSP\n(USB OTG)"
                             android:textColor="#1E1B4B"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
                             android:textStyle="bold" />
 
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:background="#EFEAFF"
-                                android:paddingHorizontal="8dp"
-                                android:paddingVertical="3dp"
-                                android:text="HPF 55Hz"
-                                android:textColor="#4C28E8"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="6dp"
-                                android:background="#EFEAFF"
-                                android:paddingHorizontal="8dp"
-                                android:paddingVertical="3dp"
-                                android:text="Baffle 329Hz"
-                                android:textColor="#4C28E8"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="6dp"
-                                android:background="#EFEAFF"
-                                android:paddingHorizontal="8dp"
-                                android:paddingVertical="3dp"
-                                android:text="Sóng đứng 490Hz"
-                                android:textColor="#4C28E8"
-                                android:textSize="11sp"
-                                android:textStyle="bold" />
-                        </LinearLayout>
+                        <TextView
+                            android:layout_width="52dp"
+                            android:layout_height="52dp"
+                            android:background="#EFEAFF"
+                            android:gravity="center"
+                            android:text="🤖"
+                            android:textSize="26sp" />
                     </LinearLayout>
 
                     <TextView
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="#EFEAFF"
-                        android:gravity="center"
-                        android:text="🔊"
-                        android:textSize="22sp" />
+                        android:id="@+id/tvPhysicsSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="#FFF3E0"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="6dp"
+                        android:text="Chưa phân tích — Bấm 1. PHÂN TÍCH để tính âm học"
+                        android:textColor="#9A3412"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <!-- KẾT NỐI USB OTG -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnConnectOtg"
                 android:layout_width="match_parent"
                 android:layout_height="54dp"
                 android:layout_marginBottom="10dp"
-                android:text="KẾT NỐI USB OTG &amp; ĐỌC CHIP"
+                android:text="🔌  KẾT NỐI USB OTG &amp; ĐỌC CHIP  →"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"
                 app:backgroundTint="#6D4AFF"
-                app:cornerRadius="12dp" />
+                app:cornerRadius="14dp" />
 
             <!-- CARD THÔNG TIN THIẾT BỊ -->
             <com.google.android.material.card.MaterialCardView
@@ -177,34 +169,43 @@
                 app:cardBackgroundColor="#FFFFFF"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="1dp"
-                app:strokeColor="#E4DFFF"
+                app:strokeColor="#E2DCFF"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="12dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Thông tin thiết bị"
-                        android:textColor="#1E1B4B"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvStatus"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:background="#FFF6E5"
-                        android:padding="10dp"
-                        android:text="Chưa kết nối OTG"
-                        android:textColor="#B45309"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="#6D4AFF"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="4dp"
+                            android:text="Thông tin thiết bị"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvStatus"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:gravity="end"
+                            android:text="● Chưa kết nối OTG"
+                            android:textColor="#B45309"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
 
                     <Spinner
                         android:id="@+id/spProfile"
@@ -216,201 +217,197 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- CARD CHẤT ÂM & THÔNG SỐ -->
-            <com.google.android.material.card.MaterialCardView
+            <!-- COLLAPSIBLE SPECS & API KEY -->
+            <LinearLayout
+                android:id="@+id/layoutSpecs"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
-                app:cardBackgroundColor="#FFFFFF"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="1dp"
-                app:strokeColor="#E4DFFF"
-                app:strokeWidth="1dp">
+                android:background="#FFFFFF"
+                android:orientation="vertical"
+                android:padding="12dp"
+                android:visibility="gone">
 
-                <LinearLayout
+                <EditText
+                    android:id="@+id/etBoxVol"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="14dp">
+                    android:layout_height="42dp"
+                    android:background="#FAF8FF"
+                    android:hint="Thể tích thùng (Lít)"
+                    android:inputType="numberDecimal"
+                    android:padding="10dp"
+                    android:text="12.60"
+                    android:textSize="13sp" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnToggleSpecs"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="match_parent"
-                        android:layout_height="46dp"
-                        android:text="▼ Thông số Thùng &amp; Loa 3-Way"
-                        android:textColor="#6D4AFF"
-                        app:cornerRadius="10dp"
-                        app:strokeColor="#D4CCFF" />
+                <EditText
+                    android:id="@+id/etDrivers"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="6dp"
+                    android:background="#FAF8FF"
+                    android:hint="3-Way: Treble / Mid / Bass"
+                    android:padding="10dp"
+                    android:text="Treble 4Ω 40W | Mid Pioneer 6Ω 75W | Bass Bombox4 65W"
+                    android:textSize="13sp" />
 
-                    <LinearLayout
-                        android:id="@+id/layoutSpecs"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="vertical"
-                        android:visibility="gone">
+                <EditText
+                    android:id="@+id/etApiKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="6dp"
+                    android:background="#FAF8FF"
+                    android:hint="API Key (Để trống dùng Offline Acoustic Engine)"
+                    android:inputType="textPassword"
+                    android:padding="10dp"
+                    android:textSize="13sp" />
+            </LinearLayout>
 
-                        <EditText
-                            android:id="@+id/etBoxVol"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="#FAF8FF"
-                            android:hint="Thể tích thùng (Lít)"
-                            android:inputType="numberDecimal"
-                            android:padding="10dp"
-                            android:text="12.60"
-                            android:textSize="13sp" />
-
-                        <EditText
-                            android:id="@+id/etDrivers"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:layout_marginTop="6dp"
-                            android:background="#FAF8FF"
-                            android:hint="3-Way: Treble / Mid / Bass"
-                            android:padding="10dp"
-                            android:text="Treble 4Ω 40W | Mid Pioneer 6Ω 75W | Bass Bombox4 65W"
-                            android:textSize="13sp" />
-                    </LinearLayout>
-
-                    <EditText
-                        android:id="@+id/etGoal"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:background="#FAF8FF"
-                        android:hint="Mong muốn chất âm..."
-                        android:minLines="2"
-                        android:padding="10dp"
-                        android:text="Treble sáng, Mid ngọt rõ lời, Bass lực chắc."
-                        android:textSize="13sp" />
-
-                    <EditText
-                        android:id="@+id/etApiKey"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="8dp"
-                        android:background="#FAF8FF"
-                        android:hint="API Key (Để trống dùng Offline Acoustic Engine)"
-                        android:inputType="textPassword"
-                        android:padding="10dp"
-                        android:textSize="13sp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- CARD QUY TRÌNH & A/B -->
-            <com.google.android.material.card.MaterialCardView
+            <!-- SOUND GOAL BANNER -->
+            <EditText
+                android:id="@+id/etGoal"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
-                app:cardBackgroundColor="#FFFFFF"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="1dp"
-                app:strokeColor="#E4DFFF"
-                app:strokeWidth="1dp">
+                android:background="#EAF2FF"
+                android:hint="💡 Mong muốn chất âm..."
+                android:padding="12dp"
+                android:text="💡 Treble sáng, Mid ngọt rõ lời, Bass lực chắc."
+                android:textColor="#1E1B4B"
+                android:textSize="13sp" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="14dp">
+            <!-- 2-COLUMN ACTION GRID -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnStep1"
-                        android:layout_width="match_parent"
-                        android:layout_height="54dp"
-                        android:text="1. PHÂN TÍCH"
-                        android:textColor="#FFFFFF"
-                        android:textStyle="bold"
-                        app:backgroundTint="#6D4AFF"
-                        app:cornerRadius="12dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStep1"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:text="🚀 1. PHÂN TÍCH ›"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#6D4AFF"
+                    app:cornerRadius="12dp" />
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStep2"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="🔍 2. XÁC NHẬN ›"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#FFFFFF"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="#E2DCFF" />
+            </LinearLayout>
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnStep2"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="0dp"
-                            android:layout_height="52dp"
-                            android:layout_weight="1"
-                            android:text="2. XÁC NHẬN"
-                            android:textStyle="bold"
-                            app:cornerRadius="12dp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnStep3"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="0dp"
-                            android:layout_height="52dp"
-                            android:layout_marginStart="8dp"
-                            android:layout_weight="1"
-                            android:text="3. THỬ RAM"
-                            android:textStyle="bold"
-                            app:cornerRadius="12dp" />
-                    </LinearLayout>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStep3"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:text="🖥️ 3. THỬ RAM ›"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#FFFFFF"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="#E2DCFF" />
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAbA"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="📥 [A] BẢN GỐC CHIP ›"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#FFFFFF"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="#E2DCFF" />
+            </LinearLayout>
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnAbA"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="0dp"
-                            android:layout_height="54dp"
-                            android:layout_weight="1"
-                            android:text="[A] BẢN GỐC CHIP"
-                            android:textStyle="bold"
-                            app:cornerRadius="12dp" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnAbB"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="0dp"
-                            android:layout_height="54dp"
-                            android:layout_marginStart="8dp"
-                            android:layout_weight="1"
-                            android:text="[B] BẢN MỚI (AI)"
-                            android:textStyle="bold"
-                            app:cornerRadius="12dp" />
-                    </LinearLayout>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAbB"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:text="🔲 [B] BẢN MỚI (AI) ›"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#FFFFFF"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="#E2DCFF" />
 
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStep4Ini"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="⚡ 4A. LƯU .INI ›"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#6D4AFF"
+                    app:cornerRadius="12dp" />
+            </LinearLayout>
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnStep4Ini"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="0dp"
-                            android:layout_height="52dp"
-                            android:layout_weight="1"
-                            android:text="4A. LƯU .INI"
-                            android:textStyle="bold"
-                            app:cornerRadius="12dp" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnStep4Flash"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="10dp"
+                android:text="⚡  4B. LƯU FLASH  ›"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                app:backgroundTint="#FFFFFF"
+                app:cornerRadius="12dp"
+                app:strokeColor="#E2DCFF" />
 
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnStep4Flash"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="0dp"
-                            android:layout_height="52dp"
-                            android:layout_marginStart="8dp"
-                            android:layout_weight="1"
-                            android:text="4B. LƯU FLASH"
-                            android:textStyle="bold"
-                            app:cornerRadius="12dp" />
-                    </LinearLayout>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
+            <TextView
+                android:id="@+id/tvEqSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="10dp"
+                android:background="#FFFFFF"
+                android:padding="12dp"
+                android:text="EQ / DRC: Chưa có dữ liệu từ chip hoặc phân tích"
+                android:textColor="#1E1B4B"
+                android:textSize="12sp"
+                android:fontFamily="monospace" />
+
+            <com.anx.mvsilicondsp.WaveSoundView
+                android:id="@+id/waveSoundView"
+                android:layout_width="match_parent"
+                android:layout_height="120dp"
+                android:layout_marginBottom="10dp"
+                android:background="#FFFFFF" />
 
             <!-- CARD NHẬT KÝ HOẠT ĐỘNG -->
             <com.google.android.material.card.MaterialCardView
@@ -419,14 +416,14 @@
                 app:cardBackgroundColor="#FFFFFF"
                 app:cardCornerRadius="16dp"
                 app:cardElevation="1dp"
-                app:strokeColor="#E4DFFF"
+                app:strokeColor="#E2DCFF"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="14dp">
+                    android:padding="12dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -438,8 +435,8 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Nhật ký hoạt động"
-                            android:textColor="#1E1B4B"
+                            android:text="📄 Nhật ký hoạt động"
+                            android:textColor="#6D4AFF"
                             android:textSize="13sp"
                             android:textStyle="bold" />
 
@@ -447,8 +444,8 @@
                             android:id="@+id/btnClearLog"
                             style="?android:attr/borderlessButtonStyle"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:text="Xóa log"
+                            android:layout_height="34dp"
+                            android:text="🗑️ Xóa log"
                             android:textColor="#6D4AFF"
                             android:textSize="12sp" />
                     </LinearLayout>
@@ -456,7 +453,7 @@
                     <TextView
                         android:id="@+id/tvLog"
                         android:layout_width="match_parent"
-                        android:layout_height="190dp"
+                        android:layout_height="170dp"
                         android:layout_marginTop="6dp"
                         android:background="#FAF8FF"
                         android:fontFamily="monospace"
@@ -466,7 +463,36 @@
                         android:textSize="11sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-
         </LinearLayout>
     </ScrollView>
+
+    <!-- BOTTOM STATUS BAR -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:background="#FFFFFF"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="✅ Sẵn sàng hoạt động"
+            android:textColor="#1E1B4B"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="#6D4AFF"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="3dp"
+            android:text="ANX v2.39.9 ⓘ"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 </LinearLayout>

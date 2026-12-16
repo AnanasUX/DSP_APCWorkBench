@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity() {
     private lateinit var otg: OtgMvsiliconManager
     private lateinit var tvStatus: TextView
+    private lateinit var tvPhysicsSummary: TextView
+    private lateinit var tvEqSummary: TextView
     private lateinit var tvLog: TextView
     private lateinit var spProfile: Spinner
     private lateinit var etGoal: EditText
@@ -50,9 +52,17 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        val rootView = findViewById<android.view.View>(android.R.id.content)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(rootView) { v, insets ->
+            val sysBars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.ime())
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+            insets
+        }
         otg = OtgMvsiliconManager(this)
 
         tvStatus = findViewById(R.id.tvStatus)
+        tvPhysicsSummary = findViewById(R.id.tvPhysicsSummary)
+        tvEqSummary = findViewById(R.id.tvEqSummary)
         tvLog = findViewById(R.id.tvLog)
         spProfile = findViewById(R.id.spProfile)
         etGoal = findViewById(R.id.etGoal)
@@ -160,6 +170,10 @@ class MainActivity : AppCompatActivity() {
                 isConfirmed = false
                 hasTestedRam = false
                 tvStatus.text = result.optString("analysis")
+                tvPhysicsSummary.text = "[${activeProfile.shortName}] HPF ${physics.fHpfHz}Hz • Baffle ${physics.baffleStepHz}Hz • Sóng đứng ${physics.standingWaveHz}Hz"
+                val preCount = result.optJSONArray("pre_eq")?.length() ?: 0
+                val outCount = result.optJSONArray("out_eq")?.length() ?: 0
+                tvEqSummary.text = "Pre-EQ: $preCount bands | Out-EQ: $outCount bands\n${result.optString("analysis")}"
                 log("Hoàn tất Bước 1 -> Bấm Bước 2 để xác nhận.")
                 updateButtons()
             }

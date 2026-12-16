@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_canvas">#F4F2FF</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_input">#FAF8FF</color>
+    <color name="primary">#6D4AFF</color>
+    <color name="primary_dark">#5532F7</color>
+    <color name="primary_soft">#EFEAFF</color>
+    <color name="border_soft">#E2DCFF</color>
+    <color name="text_primary">#1E1B4B</color>
+    <color name="text_muted">#6B7280</color>
+    <color name="status_warn_bg">#FFF6E5</color>
+    <color name="status_warn_text">#B45309</color>
+    <color name="status_ok_bg">#E8F8F0</color>
+    <color name="status_ok_text">#059669</color>
+</resources>
