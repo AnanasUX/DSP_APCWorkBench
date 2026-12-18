@@ -1,0 +1,10 @@
+{
+  "description": "Configure car audio EQ and DRC settings, connect USB OTG, save flash files, and review activity logs with an interface optimized for mobile devices.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

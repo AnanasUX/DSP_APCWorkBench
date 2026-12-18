@@ -62,6 +62,16 @@ Phát triển công cụ Python GUI (`tool_eq_dsp.py`) tinh chỉnh DSP thông m
 - **`Pre-EQ 0xA7` (Ngân sách 3–5 băng):** Không đặt trùng HPF với `Out-EQ`; chỉ bật tối đa 3–5 băng (cắt ù thùng, lực Bass, rõ Mid, dịu chói/sáng Treble); `f5`–`f9` tắt (`—`).
 - **Chống trùng lặp hiệu ứng:** Mặc định tắt `MV3D`, `MV3D Plus`, `Stereo Widener`, `Low Level Comp`; giữ `MVBass <= 20%` và `Exciter <= 15%` nếu đã cộng trên `Pre-EQ`; luôn giữ `3-Band DRC + Limiter` và `Noise Gate`.
 
+## 9. Hardware-Aware AI Crossover Optimization
+- **Phân tích phần cứng trước, tối ưu phân tần sau:** Đọc hồ sơ củ loa (Model, RMS/Peak, trở kháng, độ nhạy, Fs, đáp tuyến), phân kênh DAC0, và toàn bộ cấu hình DSP hiện hành từ chip (HPF, LPF, Crossover, Filter Type, Slope, Gain, Effect state) trước khi tính Crossover.
+- **Xử lý dữ liệu thiếu:** Không tự bịa thông số; phân biệt dữ liệu đọc từ chip / người dùng khai báo / đo thực tế; đánh dấu `UNKNOWN` nếu thiếu và không tự áp dụng phân tần chưa xác minh.
+- **Thực thi an toàn:** Giữ bản gốc `[A]` để phục hồi, hiển thị Before / After, chỉ nạp RAM sau khi người dùng xác nhận, không tự bật Effect đang tắt, không tự lưu Flash (`0xFD`).
+
+## 10. AI Acoustic Intent-to-DSP Parameter Engine
+- **Chuyển đổi ý định -> tham số số học:** Không trả lời cảm tính; mọi đề xuất phải là giá trị số hợp lệ (`F0`, `Gain`, `Q`, `Filter Type`, `HPF/LPF`, `Crossover`, `Slope`, `Threshold`, `Ratio`, `Attack`, `Release`, `Cutoff`, `Intensity`) ánh xạ được sang register thực tế.
+- **Gắn nguồn gốc dữ liệu:** Phân biệt `Hardware Read`, `User Profile`, `Measurement`, `AI Calculated`, `AI Recommended`, `Unknown` (đánh dấu `NEEDS_DATA` nếu thiếu, không tự bịa).
+- **Quy trình thực thi:** `AI Proposal -> Validator -> DSP Mapper -> User Confirm -> RAM Write -> Read-back Verification` (không tự lưu Flash `0xFD`).
+
 ## 7. Thông số phần cứng thực tế & Giao thức USB HID bổ sung
 - **Loa tham chiếu hiện tại (`Nature Sounds` — Mạch NS140ver2):**
   - USB HID: `VID = 0x8888`, `PID = 0x1719`, `Interface = 4`, `Usage Page = 0xFF00`, `Usage = 0x55AA`, `product_string = "Nature Sounds"`.

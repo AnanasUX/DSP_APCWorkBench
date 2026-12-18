@@ -1,0 +1,55 @@
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap');
+@import 'tailwindcss';
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+@custom-variant phone-landscape (@media (orientation: landscape) and (max-height: 38rem) and (min-width: 42rem));
+@custom-variant short-landscape (@media (orientation: landscape) and (max-height: 30rem));
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    --page: #f7f6fc;
+    --panel: #fff;
+    --line: #e8e3f1;
+    --ink: #201835;
+    --muted: #5d5670;
+    --accent: #5d30bc;
+    --soft: #f0eaff;
+    color-scheme: light;
+    font-family: 'Be Vietnam Pro', system-ui, sans-serif;
+    background: var(--page);
+    color: var(--ink);
+    scroll-padding-block: 1rem 5rem;
+  }
+
+  html[data-theme='dark'] {
+    --page: #161121;
+    --panel: #21192e;
+    --line: #3d3150;
+    --ink: #f7efff;
+    --muted: #c7bcd5;
+    --accent: #d1baff;
+    --soft: #33234e;
+    color-scheme: dark;
+  }
+
+  :where(button) { cursor: pointer; }
+  :where(button:disabled) { cursor: not-allowed; }
+
+  :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

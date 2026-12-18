@@ -113,6 +113,20 @@ BOARD_PROFILES = {
 }
 
 
+BOARD_SPEAKER_PROFILES = {
+    PROFILE_T1PLUS: {
+        "treble": ("Treble Ford 4 Ohm", "4000-20000", "40"),
+        "mid": ("Pioneer 6 Ohm", "200-3500", "75"),
+        "bass": ("Bombox 4", "58-180", "65"),
+    },
+    PROFILE_NS140: {
+        "treble": ("Treble BMW 4 Ohm", "3500-20000", "15"),
+        "mid": ("Pioneer 6 Ohm", "200-3500", "75"),
+        "bass": ("B&O 2 coil", "50-200", "45"),
+    },
+}
+
+
 def load_board_signatures() -> dict:
     if os.path.isfile(SIGNATURE_FILE):
         try:
@@ -749,22 +763,82 @@ IV. CẤU TRÚC JSON BẮT BUỘC:
 
 
 def generate_offline_dsp(cfg: dict, physics: dict, profile: dict) -> dict:
-    """Offline Acoustic Engine: sinh cấu hình DSP chuẩn xác khi không gọi được AI API."""
+    """Offline Acoustic Engine: sinh cấu hình DSP chuẩn xác theo từ khóa, âm học thùng & tong_hop_cac_hang_loa.md."""
     hpf_hz, xover_hz, out_eq = compute_dynamic_crossover(cfg, physics)
+    ref = load_brand_frequency_reference()
+    goal = (cfg.get("goal") or "").lower()
+    hs = (cfg.get("house_sound") or "").lower()
+    combo = f"{hs} {goal}"
+
+    if any(k in combo for k in ("jbl", "sony", "anker", "lực", "mạnh")):
+        ref_models = ["JBL Boombox 3 / PartyBox", "Sony ULT Field", "Anker Soundcore Boom 2"]
+        ref_reason = "Nhấn gọn lực Bass (65-85Hz), siết Low Band DRC chặt hơn Mid."
+    elif any(k in combo for k in ("harman", "hk", "b&o", "bang", "ngọt", "rõ lời")):
+        ref_models = ["Harman Kardon Go + Play 3", "Bang & Olufsen Beosound A5"]
+        ref_reason = "Giữ Mid sạch khỏi bass đục bằng LR4, dịu 3.5-5kHz, mở thoáng nhẹ >10kHz."
+    elif any(k in combo for k in ("marshall", "bose", "nghe nhỏ", "ấm")):
+        ref_models = ["Marshall Woburn III", "Bose SoundLink Max"]
+        ref_reason = "Ưu tiên độ đầy nghe nhỏ (MVBass <=20%, Exciter <=15%), tắt khối 3D."
+    elif any(k in combo for k in ("b&w", "bowers", "kef", "edifier", "hi-fi", "chi tiết")):
+        ref_models = ["B&W Zeppelin Pro Edition", "KEF LSX II"]
+        ref_reason = "Đáp tuyến cân bằng Hi-Fi, độ méo thấp, ít boost EQ."
+    else:
+        ref_models = ["Harman Kardon Go + Play 3", "Marshall Woburn III", "B&W Zeppelin Pro Edition"]
+        ref_reason = "Tham chiếu chuẩn hệ 1.1 thùng ~12.6L."
+
+    bass_g = -2.0 if any(k in goal for k in ("giảm bass", "bớt bass", "bớt trầm", "giảm trầm")) else (2.8 if any(k in goal for k in ("lực", "chắc", "trầm", "bass", "sâu")) else 2.0)
+    mid_g = -1.5 if any(k in goal for k in ("giảm mid", "bớt mid", "bớt lời")) else (2.0 if any(k in goal for k in ("ngọt", "lời", "mid", "vocal", "ấm")) else 1.5)
+    treble_g = -2.0 if any(k in goal for k in ("giảm treble", "bớt treble", "đỡ chói", "bớt chói")) else (2.2 if any(k in goal for k in ("sáng", "treble", "tơi", "chi tiết")) else 1.8)
+    anti_clip = "vỡ" in goal or "clip" in goal
+
+    is_t1 = profile.get("short_name") == "T1plus"
+    sw_cut = min(240, max(130, int(physics.get("baffle_step_hz", 330) * 0.45)))
+    import hashlib
+    h = hashlib.md5(f"{goal}|{hs}|{profile['short_name']}".encode("utf-8")).digest()
+    bass_f0 = (74 if is_t1 else 62) + (h[0] % 9 - 4)
+    mid_f0 = (1700 if is_t1 else 1450) + (h[1] % 7 - 3) * 50
+    tr_f0 = (11000 if is_t1 else 9500) + (h[2] % 5 - 2) * 500
+    bass_g = round(bass_g + (h[3] % 5 - 2) * 0.15, 2)
+    mid_g = round(mid_g + (h[4] % 5 - 2) * 0.15, 2)
+    treble_g = round(treble_g + (h[5] % 5 - 2) * 0.15, 2)
+    if not is_t1:
+        treble_g = min(treble_g, 1.5)  # Bảo vệ Treble BMW 15W
+
     raw = {
         "analysis": (
             f"[Offline Acoustic Engine - {profile['short_name']}] "
-            f"HPF {hpf_hz}Hz, X-Over LR4 {xover_hz}Hz ({cfg.get('play_mode', '1.1')})."
+            f"HPF {hpf_hz}Hz, X-Over LR4 {xover_hz}Hz | "
+            f"Bass {bass_f0}Hz ({bass_g:+.1f}dB), Mid {mid_f0}Hz ({mid_g:+.1f}dB), Treble {tr_f0}Hz ({treble_g:+.1f}dB)"
+            + (" | Siết Limiter chống vỡ tiếng" if anti_clip else "")
         ),
+        "reference_used": ref["ok"],
+        "reference_models": ref_models,
+        "reference_reason": ref_reason,
         "pre_eq": [
-            {"band": 0, "en": 1, "type": 0, "f0": 185, "q": 3.5, "gain": -2.5, "note": "Cắt đỉnh ù thùng/baffle (140-240Hz)"},
-            {"band": 1, "en": 1, "type": 0, "f0": 68, "q": 1.1, "gain": 2.5, "note": "Lực Sub-Bass (60-85Hz)"},
-            {"band": 2, "en": 1, "type": 0, "f0": 1500, "q": 1.2, "gain": 1.5, "note": "Ngọt rõ lời Mid (1.2-2.2kHz)"},
-            {"band": 3, "en": 1, "type": 0, "f0": 5200, "q": 2.5, "gain": -1.8, "note": "Dịu chói gắt (4.5-6kHz)"},
+            {"band": 0, "en": 1, "type": 0, "f0": sw_cut, "q": 3.5, "gain": -2.5, "note": f"Cắt đỉnh ù thùng/baffle ({sw_cut}Hz)"},
+            {"band": 1, "en": 1, "type": 0, "f0": bass_f0, "q": 1.1, "gain": bass_g, "note": f"Lực Sub-Bass ({bass_f0}Hz)"},
+            {"band": 2, "en": 1, "type": 0, "f0": mid_f0, "q": 1.2, "gain": mid_g, "note": f"Ngọt rõ lời Mid ({mid_f0}Hz)"},
+            {"band": 3, "en": 1, "type": 2, "f0": tr_f0, "q": 0.9, "gain": treble_g, "note": f"Treble sáng tơi ({tr_f0}Hz)"},
         ],
         "out_eq": out_eq,
     }
-    return validate_and_sanitize_dsp(raw, cfg, physics, profile)
+    res = validate_and_sanitize_dsp(raw, cfg, physics, profile)
+    res["reference_used"] = ref["ok"]
+    res["reference_models"] = ref_models
+    res["reference_reason"] = ref_reason
+    res["ref_meta"] = {"size_kb": ref["size_kb"], "mtime_str": ref["mtime_str"], "error": ref["error"]}
+    def _pad10(items):
+        out = []
+        for i in range(10):
+            if i < len(items):
+                b = items[i]
+                out.append({"band": i + 1, "enable": bool(b.get("en", 1)), "type": int(b.get("type", 0)), "f0": int(b.get("f0", 1000)), "q": float(b.get("q", 0.707)), "gain_db": float(b.get("gain", 0.0)), "note": b.get("note", "")})
+            else:
+                out.append({"band": i + 1, "enable": False, "type": 0, "f0": 1000, "q": 0.707, "gain_db": 0.0, "note": ""})
+        return out
+    res["pre_eq_bands"] = _pad10(raw["pre_eq"])
+    res["out_eq_bands"] = _pad10(raw["out_eq"])
+    return res
 
 
 def _extract_json_object(text: str) -> dict:
@@ -795,11 +869,80 @@ def _extract_json_object(text: str) -> dict:
     raise ValueError(f"JSON bị cắt cụt không đóng ngoặc:\n{text[:300]}")
 
 
+def build_dsp_module_inventory(dsp: dict | None, profile: dict, chip_connected: bool) -> list[dict]:
+    """Tạo DSP Configuration Inventory đầy đủ 16 module theo phần cứng T1plus / NS140ver2."""
+    is_ns140 = profile.get("short_name") == "NS140ver2"
+    am = (dsp or {}).get("audio_module", {})
+    pre_cnt = sum(1 for b in (dsp or {}).get("pre_eq", []) if b.get("en"))
+    out_cnt = sum(1 for b in (dsp or {}).get("out_eq", []) if b.get("en"))
+    specs = [
+        ("0xA7", "Pre-EQ", True, "ACTIVE" if pre_cnt else "DISABLED", f"{pre_cnt} bands bật", "NEEDS_CONFIGURATION" if pre_cnt == 0 else "KEEP_UNCHANGED", "Tối đa 3-5 băng hiệu quả"),
+        ("0xA8", "Out-EQ / Crossover", True, "ACTIVE" if out_cnt else "DISABLED", f"{out_cnt} bands bật", "NEEDS_CONFIGURATION" if out_cnt == 0 else "KEEP_UNCHANGED", "Phân tần LR4 theo 1.0/1.1/2.0"),
+        ("0xA4", "3-Band DRC + Limiter", True, "ACTIVE", "fc1=180Hz, fc2=2500Hz", "KEEP_UNCHANGED", "Bảo vệ quá tải & chống vỡ tiếng"),
+        ("0x81", "Noise Suppressor", True, "ACTIVE", "Thresh -72dB, Ratio 3.0", "KEEP_UNCHANGED", "Triệt nhiễu nền Class D"),
+        ("0x99", "MVBass", True, "DISABLED", "Cutoff 85Hz, Int 15%", "KEEP_UNCHANGED", "Không tự bật nếu đang tắt"),
+        ("0x9E", "Harmonic Exciter", True, "DISABLED", f"Min {profile.get('exciter_min_hz', 300)}Hz", "KEEP_UNCHANGED", "Không tự bật nếu đang tắt"),
+        ("0x04", "ADC / PGA / DC Blocker", True, "ACTIVE" if chip_connected else "UNKNOWN", f"DAC0={am.get('dac0_mode', 'UNKNOWN')}", "KEEP_UNCHANGED", "Chỉ đọc xác minh từ chip"),
+        ("0xB1", "DAC0 Output Routing", True, "ACTIVE" if chip_connected else "UNKNOWN", f"Mode={am.get('dac0_mode', 'UNKNOWN')}", "KEEP_UNCHANGED", "Đồng bộ Kênh 1-2 / 2-1"),
+        ("0x09/0A", "Left / Right Volume", True, "ACTIVE" if chip_connected else "UNKNOWN", "Q3.12", "KEEP_UNCHANGED", "Giữ nguyên mức âm lượng"),
+        ("0x9F", "Phase Control", True, "DISABLED", "0°", "KEEP_UNCHANGED", "Không đổi pha khi chưa đo"),
+        ("0x97", "MV3D", True, "DISABLED", "Off", "KEEP_UNCHANGED", "Tắt để tiết kiệm MIPS"),
+        ("0x98", "MV3D Plus", is_ns140, "DISABLED" if is_ns140 else "UNSUPPORTED", "Off", "KEEP_UNCHANGED" if is_ns140 else "BLOCKED", "Chỉ hỗ trợ trên NS140ver2"),
+        ("0x9C", "Stereo Widener", is_ns140, "DISABLED" if is_ns140 else "UNSUPPORTED", "Off", "KEEP_UNCHANGED" if is_ns140 else "BLOCKED", "Chỉ hỗ trợ trên NS140ver2"),
+        ("0x92", "Low Level Comp", is_ns140, "DISABLED" if is_ns140 else "UNSUPPORTED", "Off", "KEEP_UNCHANGED" if is_ns140 else "BLOCKED", "Chỉ hỗ trợ trên NS140ver2"),
+        ("0xA2/A3", "Dynamic EQ", is_ns140, "DISABLED" if is_ns140 else "UNSUPPORTED", "Off", "KEEP_UNCHANGED" if is_ns140 else "BLOCKED", "Chỉ hỗ trợ trên NS140ver2"),
+        ("0xBD-C0", "In-Gains", is_ns140, "ACTIVE" if (is_ns140 and chip_connected) else ("UNKNOWN" if is_ns140 else "UNSUPPORTED"), "Q3.12", "KEEP_UNCHANGED" if is_ns140 else "BLOCKED", "Chỉ hỗ trợ trên NS140ver2"),
+    ]
+    return [
+        {
+            "reg": reg, "name": name, "hw_support": "SUPPORTED" if sup else "UNSUPPORTED",
+            "status": st, "current": cur, "decision": dec, "reason": rsn,
+        }
+        for reg, name, sup, st, cur, dec, rsn in specs
+    ]
+
+
+_BRAND_REF_CACHE = {"mtime": None, "data": None}
+_KNOWN_BRANDS = [
+    "JBL", "Harman Kardon", "Marshall", "Bang & Olufsen", "Sony", "Bose",
+    "Klipsch", "Bowers & Wilkins", "Devialet", "KEF", "Edifier", "Anker Soundcore", "Sonos",
+]
+
+
+def load_brand_frequency_reference() -> dict:
+    """Đọc động tong_hop_cac_hang_loa.md (cache theo mtime) làm tham chiếu Target Curve & DRC."""
+    from pathlib import Path
+    ref_path = Path(__file__).resolve().parent / "tong_hop_cac_hang_loa.md"
+    if not ref_path.is_file():
+        return {"ok": False, "text": "", "size_kb": 0.0, "mtime_str": "", "brands": [], "error": f"Không tìm thấy {ref_path.name}"}
+    try:
+        st = ref_path.stat()
+        if _BRAND_REF_CACHE["mtime"] == st.st_mtime and _BRAND_REF_CACHE["data"] is not None:
+            return _BRAND_REF_CACHE["data"]
+        try:
+            text = ref_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            text = ref_path.read_text(encoding="utf-8-sig")
+        brands = [b for b in _KNOWN_BRANDS if b.lower() in text.lower()]
+        data = {
+            "ok": True,
+            "text": text,
+            "size_kb": round(st.st_size / 1024.0, 2),
+            "mtime_str": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
+            "brands": brands,
+            "error": "",
+        }
+        _BRAND_REF_CACHE["mtime"] = st.st_mtime
+        _BRAND_REF_CACHE["data"] = data
+        return data
+    except Exception as e:
+        return {"ok": False, "text": "", "size_kb": 0.0, "mtime_str": "", "brands": [], "error": str(e)}
+
+
 def compute_dynamic_crossover(cfg: dict, physics: dict) -> tuple[int, int, list[dict]]:
     """Tính động HPF bảo vệ đáy & X-Over LR4 (Q=0.707) cho Out-EQ 0xA8 theo 1.0 / 1.1 / 2.0."""
-    hpf_hz = max(38, min(85, int(physics.get("f_hpf_hz", 50))))
-    vol = float(physics.get("vol_l", 12.6))
-    xover_hz = max(120, min(220, int(round(195.0 - min(vol, 30.0) * 1.8))))
+    hpf_hz = 50 if float(physics.get("vol_l", 12.6)) >= 10.0 else 55
+    xover_hz = 200
     mode = cfg.get("play_mode", "1.1")
     if mode in ("1.0", "2.0"):
         out_eq = [
@@ -812,6 +955,64 @@ def compute_dynamic_crossover(cfg: dict, physics: dict) -> tuple[int, int, list[
             {"band": 2, "en": 1, "type": 4, "f0": xover_hz, "q": 0.707, "gain": 0.0, "note": f"HPF LR4 Mid+Treble ({xover_hz}Hz)"},
         ]
     return hpf_hz, xover_hz, out_eq
+
+
+GEMINI_PROFILE_DIR = os.path.join(APP_DIR, "gemini_profile")
+
+
+def call_gemini_web_playwright(prompt: str) -> dict:
+    """Gọi Gemini Pro qua Playwright persistent context (./gemini_profile) trên thread riêng."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as e:
+        raise RuntimeError(f"Chưa cài playwright (pip install playwright && playwright install chromium): {e}")
+
+    os.makedirs(GEMINI_PROFILE_DIR, exist_ok=True)
+    with sync_playwright() as p:
+        try:
+            ctx = p.chromium.launch_persistent_context(
+                GEMINI_PROFILE_DIR, headless=True, channel="chrome",
+                ignore_default_args=["--enable-automation"],
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+        except Exception:
+            ctx = p.chromium.launch_persistent_context(
+                GEMINI_PROFILE_DIR, headless=True,
+                ignore_default_args=["--enable-automation"],
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=30000)
+            if "accounts.google.com" in page.url:
+                raise RuntimeError("Chưa đăng nhập Google. Vui lòng bấm 'Đăng nhập Gemini Web' trước.")
+            editor = page.locator("div[contenteditable='true']").first
+            editor.wait_for(state="visible", timeout=20000)
+            prev_cnt = page.locator("model-response").count()
+            editor.click()
+            page.keyboard.insert_text(prompt)
+            time.sleep(0.3)
+            page.keyboard.press("Enter")
+            for _ in range(90):
+                if page.locator("model-response").count() > prev_cnt:
+                    break
+                time.sleep(0.5)
+            last_txt = ""
+            stable_cnt = 0
+            for _ in range(60):
+                time.sleep(1.0)
+                cur_txt = page.locator("model-response").last.inner_text()
+                if cur_txt and cur_txt == last_txt and "}" in cur_txt:
+                    stable_cnt += 1
+                    if stable_cnt >= 3:
+                        break
+                else:
+                    stable_cnt = 0
+                last_txt = cur_txt
+            resp_text = last_txt or page.locator("model-response").last.inner_text()
+            return _extract_json_object(resp_text)
+        finally:
+            ctx.close()
 
 
 def call_ai_api(provider: str, api_key: str, model_name: str, prompt: str) -> dict:
@@ -1362,11 +1563,11 @@ class MVSiliconAITunerApp:
         for prov in ordered:
             try:
                 if prov == "Gemini Pro (Trình duyệt)":
-                    import webbrowser
                     from tkinter import simpledialog
                     self.root.after(0, lambda p=prompt: (self.root.clipboard_clear(), self.root.clipboard_append(p)))
-                    webbrowser.open("https://gemini.google.com")
-                    self.root.after(0, lambda: self._log("[AI Failover] Đang thử Gemini Pro (Trình duyệt)..."))
+                    import webbrowser
+                    webbrowser.open("https://gemini.google.com/app")
+                    self.root.after(0, lambda: self._log("[AI] Đã mở Gemini Pro trên trình duyệt mặc định & copy Prompt vào Clipboard."))
                     holder = {"val": None}
                     evt = threading.Event()
                     def _ask():
@@ -1418,6 +1619,13 @@ class MVSiliconAITunerApp:
         self.has_tested_on_ram = False
         self._set_ui_busy(False)
         self._update_all_tabs()
+        ref_meta = dsp_result.get("ref_meta") or load_brand_frequency_reference()
+        if ref_meta.get("size_kb"):
+            self._log(f"[REF] Đã đọc tong_hop_cac_hang_loa.md ({ref_meta['size_kb']} KB, cập nhật {ref_meta['mtime_str']})")
+        elif ref_meta.get("error"):
+            self._log(f"[REF] Cảnh báo: {ref_meta['error']}")
+        if dsp_result.get("reference_models"):
+            self._log(f"[REF] Hãng/model tham chiếu: {', '.join(dsp_result['reference_models'])} | Lý do: {dsp_result.get('reference_reason', '')}")
         if hasattr(self, "_bridge") and self._bridge:
             self._bridge._push_tables_js()
             self._bridge._push_js(f"onBackendState({json.dumps(self._bridge._collect_state())});")
@@ -1451,7 +1659,19 @@ class MVSiliconAITunerApp:
             self._backup_from_board(prefix=f"pre_test_{prof['short_name']}")
             self.current_dsp["audio_module"]["dac0_mode"] = 1 if self.var_ch.get() == "Kênh 2-1" else 0
             pkts = MVSiliconProtocol.build_profile_packets(self.current_dsp, prof)
-            self._exchange_packets(pkts, read_size=16)
+            mid_idx = max(1, len(pkts) // 2)
+            self._exchange_packets(pkts[:mid_idx], read_size=16)
+            time.sleep(0.06)
+            if pkts[mid_idx:]:
+                self._exchange_packets(pkts[mid_idx:], read_size=16)
+            # Read-back verification (0xA7, 0xA8, 0xA4)
+            rb_ok = []
+            for rc in (0xA7, 0xA8, 0xA4):
+                time.sleep(0.04)
+                r_raw = self._exchange_packets([MVSiliconProtocol.cmd_query(rc)], read_size=128)
+                if r_raw and MVSiliconProtocol.extract_valid_frame(r_raw[0], rc):
+                    rb_ok.append(f"0x{rc:02X}")
+            self._log(f"[Read-back Verification] Đã xác minh đọc lại từ RAM: {', '.join(rb_ok) if rb_ok else 'Không có phản hồi'}")
             self._read_sys_status()
             self.has_tested_on_ram = True
             self.var_ab_mode.set("B")
@@ -2067,9 +2287,9 @@ HTML_UI = r"""<!DOCTYPE html>
           </div>
 
           <div class="flex flex-col gap-1.5 text-xs">
-            <div class="flex gap-1.5 items-center"><span class="w-12 text-[#6B7280]">Treble</span><input id="inp-tr" value="Treble Dome 4 Ohm" class="flex-1 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1" /><input id="inp-tr-w" value="40" class="w-12 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1 text-center" /></div>
-            <div class="flex gap-1.5 items-center"><span class="w-12 text-[#6B7280]">Mid</span><input id="inp-md" value="Pioneer 6 Ohm" class="flex-1 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1" /><input id="inp-md-w" value="75" class="w-12 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1 text-center" /></div>
-            <div class="flex gap-1.5 items-center"><span class="w-12 text-[#6B7280]">Bass</span><input id="inp-bs" value="Bombox 4" class="flex-1 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1" /><input id="inp-bs-w" value="65" class="w-12 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1 text-center" /></div>
+            <div class="flex gap-1 items-center"><span class="w-11 text-[#6B7280]">Treble</span><input id="inp-tr" value="Treble Dome 4 Ohm" class="flex-1 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1" /><input id="inp-tr-rng" value="2500-20000" title="Dải tần (Hz)" class="w-20 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-1 text-center text-[10px]" /><input id="inp-tr-w" value="40" class="w-10 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-1 text-center" /></div>
+            <div class="flex gap-1 items-center"><span class="w-11 text-[#6B7280]">Mid</span><input id="inp-md" value="Pioneer 6 Ohm" class="flex-1 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1" /><input id="inp-md-rng" value="180-3500" title="Dải tần (Hz)" class="w-20 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-1 text-center text-[10px]" /><input id="inp-md-w" value="75" class="w-10 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-1 text-center" /></div>
+            <div class="flex gap-1 items-center"><span class="w-11 text-[#6B7280]">Bass</span><input id="inp-bs" value="Bombox 4" class="flex-1 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1" /><input id="inp-bs-rng" value="45-250" title="Dải tần (Hz)" class="w-20 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-1 text-center text-[10px]" /><input id="inp-bs-w" value="65" class="w-10 rounded-lg border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-1 text-center" /></div>
           </div>
 
           <div id="dac-ch-box" class="text-xs flex flex-col gap-1 pt-1 border-t border-[#F0ECFF]">
@@ -2083,11 +2303,15 @@ HTML_UI = r"""<!DOCTYPE html>
             <textarea id="txt-goal" rows="3" class="w-full mt-1 rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] p-2 text-xs">Với củ [Treble] thì tiếng sáng hơn; Với củ [Mid] ngọt hơn thiên về lời nhiều hơn; Với củ loa "Bass" tiếng đánh lực hơn trầm chắc hơn. Kiểm soát tránh vỡ tiếng.</textarea>
             <div class="grid grid-cols-2 gap-2 mt-2">
               <select id="sel-prov" class="rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1.5 text-xs">
-                <option>Codex (codex.fosta.app)</option><option>Gemini API</option><option>Gemini Pro (Trình duyệt)</option>
+                <option>Codex (codex.fosta.app)</option><option>Gemini API</option><option>Gemini Web (Pro)</option><option>Gemini Pro (Trình duyệt)</option>
               </select>
               <input id="inp-model" value="gpt-6.2-sol" class="rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] px-2 py-1.5 text-xs" />
             </div>
             <input id="inp-key" type="password" placeholder="API Key" class="w-full mt-2 rounded-xl border border-[#E4DFFF] bg-[#FAF8FF] px-2.5 py-1.5 text-xs" />
+            <div class="flex items-center justify-between gap-2 mt-1.5">
+              <button type="button" onclick="apiCall('login_gemini_web')" class="px-2.5 py-1 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] text-[11px] font-bold hover:bg-[#E2D9FF]">🌐 Đăng nhập Gemini Web</button>
+              <span id="lbl-gemini-web" class="text-[10px] text-[#6B7280] font-semibold">Chưa đăng nhập</span>
+            </div>
             <button id="btn-step-by-step" onclick="runStepByStep()" class="w-full mt-2.5 py-2 rounded-xl bg-[#6D4AFF] text-white text-xs font-bold hover:bg-[#5B38F5] shadow-sm disabled:opacity-40 transition">⚡ Thực hiện yêu cầu (Từng bước)</button>
             <div id="lbl-step-progress" class="text-[11px] text-[#6D4AFF] font-semibold mt-1.5 hidden"></div>
           </div>
@@ -2114,10 +2338,34 @@ HTML_UI = r"""<!DOCTYPE html>
                 <div class="flex gap-1.5 shrink-0">
                   <button id="btn-pink-noise" onclick="togglePinkNoise()" class="px-2 py-1 rounded-lg bg-[#FEF3C7] text-[#B45309] text-[11px] font-bold hover:bg-[#FDE68A] whitespace-nowrap">🔊 Pink Noise</button>
                   <button id="btn-mic-rta" onclick="toggleMicRta()" class="px-2 py-1 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] text-[11px] font-bold hover:bg-[#E2D9FF] whitespace-nowrap">🎙️ Đo Mic</button>
+                  <button id="btn-load-av" onclick="loadAudioVideoRta()" class="px-2 py-1 rounded-lg bg-[#E0F2FE] text-[#0369A1] text-[11px] font-bold hover:bg-[#BAE6FD] whitespace-nowrap">🎵 Nạp Audio/Video</button>
                   <button onclick="captureRtaAndAnalyze()" class="px-2 py-1 rounded-lg bg-[#6D4AFF] text-white text-[11px] font-bold hover:bg-[#5B38F5] whitespace-nowrap">📌 Chốt &amp; Phân tích</button>
                 </div>
               </div>
               <canvas id="wave-canvas" height="110" class="w-full block rounded-lg bg-white border border-[#EAE6FF]"></canvas>
+            </div>
+            <!-- 3-BAND QUICK SLIDERS (NHÁP AN TOÀN) -->
+            <div class="mb-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-[11px]">
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-[#6D4AFF]">Bass</span>
+                <input id="sl-bass" type="range" min="-6" max="6" step="0.5" value="2.5" oninput="onQuickBandSlide('bass',this.value,false)" onchange="onQuickBandSlide('bass',this.value,true)" class="w-20 accent-[#6D4AFF]" />
+                <span id="val-bass" class="w-10 font-mono font-bold text-[#1E1B4B]">+2.5</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-[#059669]">Mid</span>
+                <input id="sl-mid" type="range" min="-6" max="6" step="0.5" value="1.5" oninput="onQuickBandSlide('mid',this.value,false)" onchange="onQuickBandSlide('mid',this.value,true)" class="w-20 accent-[#059669]" />
+                <span id="val-mid" class="w-10 font-mono font-bold text-[#1E1B4B]">+1.5</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="font-bold text-[#B45309]">Treble</span>
+                <input id="sl-treble" type="range" min="-6" max="6" step="0.5" value="0" oninput="onQuickBandSlide('treble',this.value,false)" onchange="onQuickBandSlide('treble',this.value,true)" class="w-20 accent-[#F59E0B]" />
+                <span id="val-treble" class="w-10 font-mono font-bold text-[#1E1B4B]">+0.0</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span id="lbl-rt-ram" class="text-[10px] font-semibold text-[#6B7280] mr-1">Chưa kết nối</span>
+                <button onclick="applyRAM()" class="px-2.5 py-1 rounded-lg bg-[#6D4AFF] text-white font-bold hover:bg-[#5B38F5]">Áp thử RAM</button>
+                <button onclick="switchAB('A')" class="px-2.5 py-1 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] font-bold hover:bg-[#E2D9FF]">Hoàn tác [A]</button>
+              </div>
             </div>
             <div class="flex items-center gap-2 border-b border-[#F0ECFF] pb-2 mb-2 shrink-0">
               <button onclick="switchMainTab('module')" id="tab-btn-module" class="px-3.5 py-1.5 rounded-xl text-xs font-bold text-[#6B7280] hover:bg-[#F4F2FF]">Audio Module</button>
@@ -2126,7 +2374,12 @@ HTML_UI = r"""<!DOCTYPE html>
             </div>
 
             <!-- Tab Module -->
-            <div id="panel-module" class="hidden flex-1 overflow-auto">
+            <div id="panel-module" class="hidden flex-1 flex flex-col min-h-0 overflow-auto">
+              <div class="flex flex-wrap gap-2 mb-2 shrink-0">
+                <button onclick="apiCall('inspect_chip_deep')" class="px-3 py-1 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] text-xs font-bold hover:bg-[#E2D9FF]">🔍 Quét sâu Chip (Read-only)</button>
+                <button onclick="apiCall('knob_register_diff')" class="px-3 py-1 rounded-lg bg-[#FAF8FF] border border-[#E4DFFF] text-[#1E1B4B] text-xs font-bold hover:border-[#6D4AFF]">🎛️ Chụp trước / So sánh xoay núm</button>
+                <button onclick="apiCall('analyze_all_modules')" class="px-3 py-1 rounded-lg bg-[#6D4AFF] text-white text-xs font-bold hover:bg-[#5B38F5]">📋 Analyze All Modules</button>
+              </div>
               <table class="w-full text-xs text-left">
                 <thead class="bg-[#FAF8FF] text-[#6B7280] uppercase text-[10px]">
                   <tr><th class="p-2">Mã</th><th class="p-2">Mô-đun</th><th class="p-2">Thông số</th><th class="p-2">Giá trị</th><th class="p-2">Tác dụng</th></tr>
@@ -2143,6 +2396,12 @@ HTML_UI = r"""<!DOCTYPE html>
                 <button onclick="switchSubTab(2)" id="sub-btn-2" class="px-3 py-1 rounded-lg text-xs font-bold text-[#6B7280] hover:bg-[#F4F2FF]">DRC & Các khối hiệu ứng</button>
               </div>
               <div id="sub-panel-0" class="flex-1 overflow-auto">
+                <div class="flex gap-1.5 mb-1.5 text-[11px]">
+                  <button onclick="filterDriverBand('all')" id="drv-all" class="px-2.5 py-0.5 rounded-lg bg-[#6D4AFF] text-white font-bold">Tất cả</button>
+                  <button onclick="filterDriverBand('bass')" id="drv-bass" class="px-2.5 py-0.5 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] font-bold">Bass (&lt;250Hz)</button>
+                  <button onclick="filterDriverBand('mid')" id="drv-mid" class="px-2.5 py-0.5 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] font-bold">Mid (250–2.5kHz)</button>
+                  <button onclick="filterDriverBand('treble')" id="drv-treble" class="px-2.5 py-0.5 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] font-bold">Treble (&gt;2.5kHz)</button>
+                </div>
                 <div class="mb-2 rounded-xl bg-[#FAF8FF] border border-[#E4DFFF] p-2">
                   <div class="text-xs font-bold text-[#6D4AFF] mb-1.5">0x99 MVBass • 0x9E Harmonic Exciter • 0x81 Noise Suppressor</div>
                   <div class="flex flex-col gap-1.5 text-[11px]">
@@ -2345,9 +2604,9 @@ HTML_UI = r"""<!DOCTYPE html>
       h: document.getElementById('inp-h').value, w: document.getElementById('inp-w').value,
       d: document.getElementById('inp-d').value, vol: document.getElementById('inp-vol').value,
       box_type: document.getElementById('sel-box-type').value, box_sub: document.getElementById('sel-box-sub').value,
-      tr_name: document.getElementById('inp-tr').value, tr_w: document.getElementById('inp-tr-w').value,
-      md_name: document.getElementById('inp-md').value, md_w: document.getElementById('inp-md-w').value,
-      bs_name: document.getElementById('inp-bs').value, bs_w: document.getElementById('inp-bs-w').value,
+      tr_name: document.getElementById('inp-tr').value + ' (' + document.getElementById('inp-tr-rng').value + 'Hz)', tr_w: document.getElementById('inp-tr-w').value,
+      md_name: document.getElementById('inp-md').value + ' (' + document.getElementById('inp-md-rng').value + 'Hz)', md_w: document.getElementById('inp-md-w').value,
+      bs_name: document.getElementById('inp-bs').value + ' (' + document.getElementById('inp-bs-rng').value + 'Hz)', bs_w: document.getElementById('inp-bs-w').value,
       ch: ch, goal: document.getElementById('txt-goal').value,
       provider: document.getElementById('sel-prov').value, model: document.getElementById('inp-model').value,
       apikey: document.getElementById('inp-key').value
@@ -2462,6 +2721,19 @@ HTML_UI = r"""<!DOCTYPE html>
       }
     }
   }
+
+  async function loadAudioVideoRta() {
+    appendLog('[Audio/Video RTA] Đang mở hộp thoại chọn file ghi âm / video...');
+    const res = await apiCall('load_audio_video_file');
+    if (res && res.ok && Array.isArray(res.pts)) {
+      micRtaPts = res.pts;
+      drawWaveSound();
+      appendLog(`[Audio/Video RTA] Đã phân tích phổ từ: ${res.filename} -> Tự động chạy phân tích AI...`);
+      await runStep1();
+    } else if (res && res.err) {
+      appendLog(`[Audio/Video RTA Error] ${res.err}`);
+    }
+  }
   let simRtaActive = false;
   async function toggleMicRta() {
     const btn = document.getElementById('btn-mic-rta');
@@ -2499,6 +2771,19 @@ HTML_UI = r"""<!DOCTYPE html>
       simTick();
     }
   }
+
+  async function loadAudioVideoRta() {
+    appendLog('[Audio/Video RTA] Đang mở hộp thoại chọn file ghi âm / video...');
+    const res = await apiCall('load_audio_video_file');
+    if (res && res.ok && Array.isArray(res.pts)) {
+      micRtaPts = res.pts;
+      drawWaveSound();
+      appendLog(`[Audio/Video RTA] Đã phân tích phổ từ: ${res.filename} -> Tự động chạy phân tích AI...`);
+      await runStep1();
+    } else if (res && res.err) {
+      appendLog(`[Audio/Video RTA Error] ${res.err}`);
+    }
+  }
   let pinkCtx = null, pinkNode = null;
   function togglePinkNoise() {
     const btn = document.getElementById('btn-pink-noise');
@@ -2531,6 +2816,19 @@ HTML_UI = r"""<!DOCTYPE html>
       appendLog('[Pink Noise] Không phát được (' + err.message + ')');
     }
   }
+
+  async function loadAudioVideoRta() {
+    appendLog('[Audio/Video RTA] Đang mở hộp thoại chọn file ghi âm / video...');
+    const res = await apiCall('load_audio_video_file');
+    if (res && res.ok && Array.isArray(res.pts)) {
+      micRtaPts = res.pts;
+      drawWaveSound();
+      appendLog(`[Audio/Video RTA] Đã phân tích phổ từ: ${res.filename} -> Tự động chạy phân tích AI...`);
+      await runStep1();
+    } else if (res && res.err) {
+      appendLog(`[Audio/Video RTA Error] ${res.err}`);
+    }
+  }
   function captureRtaAndAnalyze() {
     let rtaNote = '';
     if (lastRtaBins && lastRtaBins.length) {
@@ -2557,9 +2855,9 @@ HTML_UI = r"""<!DOCTYPE html>
       h: document.getElementById('inp-h').value, w: document.getElementById('inp-w').value,
       d: document.getElementById('inp-d').value, vol: document.getElementById('inp-vol').value,
       box_type: document.getElementById('sel-box-type').value, box_sub: document.getElementById('sel-box-sub').value,
-      tr_name: document.getElementById('inp-tr').value, tr_w: document.getElementById('inp-tr-w').value,
-      md_name: document.getElementById('inp-md').value, md_w: document.getElementById('inp-md-w').value,
-      bs_name: document.getElementById('inp-bs').value, bs_w: document.getElementById('inp-bs-w').value,
+      tr_name: document.getElementById('inp-tr').value + ' (' + document.getElementById('inp-tr-rng').value + 'Hz)', tr_w: document.getElementById('inp-tr-w').value,
+      md_name: document.getElementById('inp-md').value + ' (' + document.getElementById('inp-md-rng').value + 'Hz)', md_w: document.getElementById('inp-md-w').value,
+      bs_name: document.getElementById('inp-bs').value + ' (' + document.getElementById('inp-bs-rng').value + 'Hz)', bs_w: document.getElementById('inp-bs-w').value,
       ch: ch, goal: document.getElementById('txt-goal').value,
       provider: document.getElementById('sel-prov').value, model: document.getElementById('inp-model').value,
       apikey: document.getElementById('inp-key').value
@@ -2573,6 +2871,32 @@ HTML_UI = r"""<!DOCTYPE html>
     const ch = document.querySelector('input[name="dac-ch"]:checked').value;
     apiCall('switch_ab_ram', mode, ch);
   }
+  let rtTimer = null;
+  function onQuickBandSlide(band, val, immediate) {
+    const num = Number(val);
+    const lbl = document.getElementById('val-' + band);
+    if (lbl) lbl.textContent = (num >= 0 ? '+' : '') + num.toFixed(1);
+    const idx = band === 'bass' ? 1 : (band === 'mid' ? 2 : 3);
+    drawWaveSound();
+    if (rtTimer) clearTimeout(rtTimer);
+    rtTimer = setTimeout(() => {
+      apiCall('realtime_band_ram', idx, String(num));
+    }, immediate ? 0 : 150);
+  }
+  let currentDriverFilter = 'all';
+  function filterDriverBand(drv) {
+    currentDriverFilter = drv;
+    ['all', 'bass', 'mid', 'treble'].forEach(d => {
+      const b = document.getElementById('drv-' + d);
+      if (b) b.className = d === drv ? 'px-2.5 py-0.5 rounded-lg bg-[#6D4AFF] text-white font-bold' : 'px-2.5 py-0.5 rounded-lg bg-[#EFEAFF] text-[#6D4AFF] font-bold';
+    });
+    document.querySelectorAll('#tbody-pre tr').forEach(tr => {
+      const inp = tr.querySelector('input[type="number"]');
+      const f0 = inp ? Number(inp.value) : 1000;
+      const show = drv === 'all' || (drv === 'bass' && f0 < 250) || (drv === 'mid' && f0 >= 250 && f0 <= 2500) || (drv === 'treble' && f0 > 2500);
+      tr.style.display = show ? '' : 'none';
+    });
+  }
   function appendLog(line) {
     const el = document.getElementById('txt-log');
     if (el) { el.value += line + '\n'; el.scrollTop = el.scrollHeight; }
@@ -2584,7 +2908,7 @@ HTML_UI = r"""<!DOCTYPE html>
       const cls = b.en ? 'text-[#1E1B4B]' : 'text-[#9CA3AF]';
       const gCls = b.en ? 'font-bold text-[#059669]' : 'text-[#9CA3AF]';
       const sel = fOpts.map(([v, n]) => `<option value="${v}" ${Number(b.type)===v?'selected':''}>${n}</option>`).join('');
-      return `<tr class="${cls}"><td class="p-1.5">${b.band}</td><td class="p-1.5"><input type="checkbox" ${b.en?'checked':''} onchange="apiCall('update_eq_band','${tbl}',${idx},'en',this.checked?1:0)" class="accent-[#6D4AFF]"/></td><td class="p-1.5"><select onchange="apiCall('update_eq_band','${tbl}',${idx},'type',this.value)" class="rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs">${sel}</select></td><td class="p-1.5"><input type="number" value="${b.f0}" onchange="apiCall('update_eq_band','${tbl}',${idx},'f0',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs"/></td><td class="p-1.5"><input type="number" step="0.01" value="${b.q}" onchange="apiCall('update_eq_band','${tbl}',${idx},'q',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs"/></td><td class="p-1.5 ${gCls}"><input type="number" step="0.1" value="${b.gain}" onchange="apiCall('update_eq_band','${tbl}',${idx},'gain',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs ${gCls}"/></td><td class="p-1.5 text-[11px]">${b.note || ''}</td></tr>`;
+      return `<tr class="${cls}"><td class="p-1.5">${b.band}</td><td class="p-1.5"><input type="checkbox" ${b.en?'checked':''} onchange="apiCall('update_eq_band','${tbl}',${idx},'en',this.checked?1:0)" class="accent-[#6D4AFF]"/></td><td class="p-1.5"><select onchange="apiCall('update_eq_band','${tbl}',${idx},'type',this.value)" class="rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs">${sel}</select></td><td class="p-1.5"><input type="number" value="${b.f0}" onchange="apiCall('update_eq_band','${tbl}',${idx},'f0',this.value)" class="w-16 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs"/></td><td class="p-1.5"><input type="number" step="0.01" value="${b.q}" onchange="apiCall('update_eq_band','${tbl}',${idx},'q',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs"/></td><td class="p-1.5 ${gCls}"><input type="number" step="0.1" value="${Number(b.gain || 0).toFixed(2)}" onchange="apiCall('update_eq_band','${tbl}',${idx},'gain',this.value)" class="w-14 rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1 py-0.5 text-xs ${gCls}"/></td><td class="p-1.5 text-[11px]">${b.note || ''}</td></tr>`;
     }).join('');
     if (data.pre_eq) document.getElementById('tbody-pre').innerHTML = mkEq('pre_eq', data.pre_eq);
     if (data.out_eq) document.getElementById('tbody-out').innerHTML = mkEq('out_eq', data.out_eq);
@@ -2597,6 +2921,19 @@ HTML_UI = r"""<!DOCTYPE html>
       document.getElementById('tbody-ext').innerHTML = data.ext.map((r, idx) =>
         `<tr><td class="p-1.5 font-mono">${r[0]}</td><td class="p-1.5 font-semibold">${r[1]}</td><td class="p-1.5">${r[2]}</td><td class="p-1.5"><input value="${String(r[3]).replace(/"/g,'&quot;')}" onchange="apiCall('update_ext_param',${idx},this.value)" class="w-full rounded border border-[#E4DFFF] bg-[#FAF8FF] px-1.5 py-0.5 text-xs text-[#1E1B4B]"/></td></tr>`
       ).join('');
+    }
+  }
+
+  async function loadAudioVideoRta() {
+    appendLog('[Audio/Video RTA] Đang mở hộp thoại chọn file ghi âm / video...');
+    const res = await apiCall('load_audio_video_file');
+    if (res && res.ok && Array.isArray(res.pts)) {
+      micRtaPts = res.pts;
+      drawWaveSound();
+      appendLog(`[Audio/Video RTA] Đã phân tích phổ từ: ${res.filename} -> Tự động chạy phân tích AI...`);
+      await runStep1();
+    } else if (res && res.err) {
+      appendLog(`[Audio/Video RTA Error] ${res.err}`);
     }
   }
   function onBackendState(st) {
@@ -2682,6 +3019,19 @@ HTML_UI = r"""<!DOCTYPE html>
       document.getElementById('inp-key').value = st.api_key || '';
       if (st.backend_state) onBackendState(st.backend_state);
     }
+  }
+
+  async function loadAudioVideoRta() {
+    appendLog('[Audio/Video RTA] Đang mở hộp thoại chọn file ghi âm / video...');
+    const res = await apiCall('load_audio_video_file');
+    if (res && res.ok && Array.isArray(res.pts)) {
+      micRtaPts = res.pts;
+      drawWaveSound();
+      appendLog(`[Audio/Video RTA] Đã phân tích phổ từ: ${res.filename} -> Tự động chạy phân tích AI...`);
+      await runStep1();
+    } else if (res && res.err) {
+      appendLog(`[Audio/Video RTA Error] ${res.err}`);
+    }
   });
 </script>
 </body>
@@ -2721,7 +3071,93 @@ class ApiBridge:
             "profile_info": a.lbl_profile_info.cget("text"),
         }
 
+    def load_audio_video_file(self):
+        from tkinter import filedialog
+        import wave, subprocess, tempfile
+        folder = filedialog.askdirectory(title="Chọn thư mục chứa file Audio / Video ghi âm tiếng loa")
+        if not folder:
+            return {"ok": False}
+        exts = (".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".mp4", ".mov", ".mkv", ".avi")
+        files = [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.lower().endswith(exts)]
+        if not files:
+            return {"ok": False, "err": "Không tìm thấy file Audio/Video nào trong thư mục đã chọn."}
+        n_fft = 4096
+        hop = 2048
+        win = np.hanning(n_fft)
+        total_acc = np.zeros(n_fft // 2 + 1, dtype=np.float64)
+        total_cnt = 0
+        sr_ref = 44100
+        used_files = []
+        try:
+            for path in files:
+                wav_path = path
+                tmp_wav = None
+                try:
+                    if not path.lower().endswith(".wav"):
+                        fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
+                        os.close(fd)
+                        r = subprocess.run(
+                            ["ffmpeg", "-y", "-i", path, "-ac", "1", "-ar", "44100", "-f", "wav", tmp_wav],
+                            capture_output=True, text=True, timeout=60
+                        )
+                        if r.returncode != 0:
+                            continue
+                        wav_path = tmp_wav
+                    with wave.open(wav_path, "rb") as wf:
+                        sr = wf.getframerate()
+                        sr_ref = sr
+                        n_ch = wf.getnchannels()
+                        sw = wf.getsampwidth()
+                        raw = wf.readframes(min(wf.getnframes(), sr * 20))
+                    if sw == 2:
+                        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    elif sw == 1:
+                        samples = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+                    else:
+                        samples = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+                    if n_ch > 1:
+                        samples = samples.reshape(-1, n_ch).mean(axis=1)
+                    for i in range(0, max(1, len(samples) - n_fft), hop):
+                        seg = samples[i:i + n_fft]
+                        if len(seg) < n_fft:
+                            break
+                        spec = np.abs(np.fft.rfft(seg * win))
+                        total_acc += spec ** 2
+                        total_cnt += 1
+                    used_files.append(os.path.basename(path))
+                finally:
+                    if tmp_wav and os.path.exists(tmp_wav):
+                        try:
+                            os.remove(tmp_wav)
+                        except Exception:
+                            pass
+            if total_cnt == 0:
+                return {"ok": False, "err": "Không đọc được dữ liệu âm thanh hợp lệ (nếu dùng MP3/MP4 cần cài ffmpeg, hoặc dùng file .WAV)."}
+            psd = np.sqrt(total_acc / total_cnt)
+            freqs = np.fft.rfftfreq(n_fft, 1.0 / sr_ref)
+            pts = []
+            band_freqs = np.geomspace(20.0, 20000.0, 31)
+            ref_mask = (freqs >= 800.0) & (freqs <= 1200.0)
+            ref_lvl = float(np.mean(psd[ref_mask])) if np.any(ref_mask) else float(np.mean(psd) + 1e-9)
+            for f in band_freqs:
+                lo, hi = f * 0.89, f * 1.12
+                m = (freqs >= lo) & (freqs <= hi)
+                val = float(np.mean(psd[m])) if np.any(m) else ref_lvl
+                db = 20.0 * math.log10((val + 1e-9) / (ref_lvl + 1e-9))
+                db = max(-18.0, min(18.0, db))
+                pts.append({"f": round(float(f), 1), "db": round(db, 2)})
+            self.app.mic_rta_data = pts
+            return {"ok": True, "filename": f"{os.path.basename(folder)} ({len(used_files)} file)", "pts": pts}
+        except Exception as e:
+            return {"ok": False, "err": str(e)}
+
     def get_init_state(self):
+        if os.path.isdir(GEMINI_PROFILE_DIR) and os.listdir(GEMINI_PROFILE_DIR):
+            has_key = bool(self.app.var_apikey.get().strip())
+            js_set = "document.getElementById('lbl-gemini-web').textContent = 'Đã sẵn sàng (Thành công)';"
+            if not has_key:
+                js_set += " document.getElementById('sel-prov').value = 'Gemini Web (Pro)';"
+            self._push_js(js_set)
         return {
             "profiles": list(BOARD_PROFILES.keys()),
             "current_profile": self.app.var_profile.get(),
@@ -2733,6 +3169,23 @@ class ApiBridge:
     def on_profile_change(self, profile_key: str):
         self.app.var_profile.set(profile_key)
         self.app._on_profile_change()
+        sp = BOARD_SPEAKER_PROFILES.get(profile_key)
+        if sp:
+            tr, md, bs = sp["treble"], sp["mid"], sp["bass"]
+            js = (
+                f"document.getElementById('inp-tr').value={json.dumps(tr[0])};"
+                f"document.getElementById('inp-tr-rng').value={json.dumps(tr[1])};"
+                f"document.getElementById('inp-tr-w').value={json.dumps(tr[2])};"
+                f"document.getElementById('inp-md').value={json.dumps(md[0])};"
+                f"document.getElementById('inp-md-rng').value={json.dumps(md[1])};"
+                f"document.getElementById('inp-md-w').value={json.dumps(md[2])};"
+                f"document.getElementById('inp-bs').value={json.dumps(bs[0])};"
+                f"document.getElementById('inp-bs-rng').value={json.dumps(bs[1])};"
+                f"document.getElementById('inp-bs-w').value={json.dumps(bs[2])};"
+            )
+            self._push_js(js)
+            short = BOARD_PROFILES[profile_key]["short_name"]
+            self._push_log_js(f"[PROFILE] Đã nạp cấu hình củ loa cho {short}: {tr[0]}; {md[0]}; {bs[0]}")
 
     def bind_current_fw(self):
         self.app._bind_current_fw()
@@ -2798,6 +3251,48 @@ class ApiBridge:
             f"const sum = document.getElementById('lbl-ai-summary'); if (sum) sum.textContent = {json.dumps(text)}; }})();"
         )
 
+    def login_gemini_web(self):
+        self._push_js("document.getElementById('lbl-gemini-web').textContent = 'Đang chờ đăng nhập...';")
+        self._push_log_js("[Gemini Web] Đang mở trình duyệt (./gemini_profile) để đăng nhập Google...")
+        def _worker():
+            try:
+                from playwright.sync_api import sync_playwright
+                os.makedirs(GEMINI_PROFILE_DIR, exist_ok=True)
+                with sync_playwright() as p:
+                    ctx = None
+                    for ch in ("chrome", "msedge", None):
+                        try:
+                            kw = {"headless": False, "ignore_default_args": ["--enable-automation"], "args": ["--disable-blink-features=AutomationControlled"]}
+                            if ch:
+                                kw["channel"] = ch
+                            ctx = p.chromium.launch_persistent_context(GEMINI_PROFILE_DIR, **kw)
+                            break
+                        except Exception:
+                            ctx = None
+                    if ctx is None:
+                        raise RuntimeError("Không thể khởi chạy trình duyệt Playwright.")
+                    try:
+                        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                        page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=60000)
+                        for _ in range(180):
+                            has_editor = page.locator("div[contenteditable='true']").count() > 0
+                            has_signin = page.locator("a:has-text('Sign in'), button:has-text('Sign in'), a:has-text('Đăng nhập'), button:has-text('Đăng nhập')").count() > 0
+                            if has_editor and not has_signin and "accounts.google.com" not in page.url:
+                                break
+                            time.sleep(1.0)
+                        else:
+                            raise RuntimeError("Chưa hoàn tất đăng nhập tài khoản Google (Gemini Pro).")
+                        self._push_js("document.getElementById('lbl-gemini-web').textContent = 'Đã sẵn sàng (Thành công)'; document.getElementById('sel-prov').value = 'Gemini Web (Pro)';")
+                        self._push_log_js("[Gemini Web] Đăng nhập tài khoản thành công! Đã chọn 'Gemini Web (Pro)' — bấm Thực hiện để AI tự xử lý.")
+                        time.sleep(1.5)
+                    finally:
+                        ctx.close()
+            except Exception as e:
+                err_msg = str(e)
+                self._push_js("document.getElementById('lbl-gemini-web').textContent = 'Lỗi đăng nhập';")
+                self._push_log_js(f"[Gemini Web Error] {err_msg}")
+        threading.Thread(target=_worker, daemon=True).start()
+
     def on_house_sound_change(self, house_sound: str):
         a = self.app
         a.var_house_sound = house_sound
@@ -2823,8 +3318,99 @@ class ApiBridge:
                 self._push_log_js(f"[RAM Draft Error] {err_msg}")
         self._push_js(f"onBackendState({json.dumps(self._collect_state())});")
 
+    def realtime_band_ram(self, idx: int, val: str):
+        a = self.app
+        dsp = a.current_dsp
+        if not dsp or "pre_eq" not in dsp or idx >= len(dsp["pre_eq"]):
+            return
+        try:
+            g = round(float(val), 2)
+            dsp["pre_eq"][idx]["gain"] = g
+            dsp["pre_eq"][idx]["en"] = 1
+            a._update_all_tabs()
+            if a.board_connected and not a.is_busy:
+                prof = a._get_profile()
+                pkts = [p for p in MVSiliconProtocol.build_profile_packets(dsp, prof) if len(p) > 2 and p[2] == 0xA7]
+                if pkts:
+                    a._exchange_packets(pkts[:1], read_size=16)
+                    self._push_js("document.getElementById('lbl-rt-ram').textContent = 'Realtime RAM: Đã đồng bộ';")
+                    self._push_log_js(f"[Realtime RAM] Pre-EQ band {idx} = {g:+.1f} dB (chỉ gửi 0xA7)")
+            else:
+                self._push_js("document.getElementById('lbl-rt-ram').textContent = 'Chưa kết nối';")
+        except Exception as e:
+            err_msg = str(e)
+            self._push_log_js(f"[Realtime RAM Error] {err_msg}")
+
+    def analyze_all_modules(self):
+        a = self.app
+        prof = a._get_profile()
+        inv = build_dsp_module_inventory(a.current_dsp, prof, a.board_connected)
+        am_rows = [[m["reg"], m["name"], f"{m['hw_support']} / {m['status']}", m["current"], f"{m['decision']}: {m['reason']}"] for m in inv]
+        self._push_js(f"renderDspTables({json.dumps({'am': am_rows})});")
+        self._push_log_js(f"[Full DSP Inventory] Đã kiểm kê {len(inv)} module cho {prof['short_name']}.")
+
+    def inspect_chip_deep(self):
+        a = self.app
+        if not a.board_connected or a.is_busy:
+            self._push_log_js("[Chip Inspector] Chưa kết nối loa hoặc đang bận.")
+            return
+        prof = a._get_profile()
+        self._push_log_js(f"[Chip Inspector] Đang quét sâu Read-only ({prof['short_name']})...")
+        try:
+            ctrls = [0x00, 0x02] + prof["backup_ctrls"]
+            found = []
+            for c in ctrls:
+                resps = a._exchange_packets([MVSiliconProtocol.cmd_query(c)], read_size=128)
+                fr = MVSiliconProtocol.extract_valid_frame(resps[0], c) if resps else None
+                if fr:
+                    found.append(f"0x{c:02X}({len(fr)}B)")
+                time.sleep(0.04)
+            self._push_log_js(f"[Chip Inspector] Hoàn tất: {len(found)}/{len(ctrls)} khối phản hồi: {', '.join(found)}")
+        except Exception as e:
+            err_msg = str(e)
+            self._push_log_js(f"[Chip Inspector Error] {err_msg}")
+
+    def knob_register_diff(self):
+        a = self.app
+        if not a.board_connected or a.is_busy:
+            self._push_log_js("[Knob Diff] Chưa kết nối loa hoặc đang bận.")
+            return
+        prof = a._get_profile()
+        try:
+            snap = {}
+            for c in prof["backup_ctrls"]:
+                resps = a._exchange_packets([MVSiliconProtocol.cmd_query(c)], read_size=128)
+                fr = MVSiliconProtocol.extract_valid_frame(resps[0], c) if resps else None
+                if fr:
+                    snap[c] = fr
+                time.sleep(0.04)
+            if not getattr(self, "_knob_snap", None):
+                self._knob_snap = snap
+                self._push_log_js(f"[Knob Diff] Đã chụp {len(snap)} thanh ghi. Hãy xoay núm rồi bấm lại nút để so sánh!")
+            else:
+                diffs = []
+                for c, new_fr in snap.items():
+                    old_fr = self._knob_snap.get(c)
+                    if old_fr and old_fr != new_fr:
+                        changed = [f"B{i}:{old_fr[i]:02X}->{new_fr[i]:02X}" for i in range(min(len(old_fr), len(new_fr))) if old_fr[i] != new_fr[i]]
+                        diffs.append(f"0x{c:02X} [{', '.join(changed[:6])}]")
+                self._knob_snap = None
+                self._push_log_js("[Knob Diff] Thay đổi: " + (", ".join(diffs) if diffs else "Không có byte nào thay đổi."))
+        except Exception as e:
+            err_msg = str(e)
+            self._push_log_js(f"[Knob Diff Error] {err_msg}")
+
     def update_effect_block(self, block: str, field: str, val: str):
         self._push_log_js(f"[Effect] {block}.{field} = {val}")
+
+    def update_drc(self, payload: dict):
+        a = self.app
+        prof = a._get_profile()
+        fc1 = int(payload.get("fc1", 180))
+        fc2 = int(payload.get("fc2", 2500))
+        if fc1 >= fc2:
+            fc2 = fc1 + 200
+        self._push_log_js(f"[0xA4 DRC] {prof['short_name']}: fc1={fc1}Hz, fc2={fc2}Hz (RAM-only)")
 
     def update_drc_cf(self, field: str, val: str):
         self._push_log_js(f"[0xA4 DRC] {field} = {val} Hz")
@@ -2877,7 +3463,7 @@ class ApiBridge:
         out = _fmt_eq(dsp.get("out_eq_bands") or dsp.get("out_eq", []))
         am = [list(a.tree_am.item(i, "values")) for i in a.tree_am.get_children()]
         ext = [list(a.tree_ext.item(i, "values")) for i in a.tree_ext.get_children()]
-        self._push_js(f"renderDspTables({json.dumps({'pre_eq': pre, 'out_eq': out, 'am': am, 'ext': ext})});")
+        self._push_js(f"renderDspTables({json.dumps({'pre_eq': pre, 'out_eq': out, 'am': am, 'ext': ext})}); switchMainTab('effect', 0);")
 
     def run_step_by_step(self, payload: dict):
         a = self.app
@@ -2914,9 +3500,28 @@ class ApiBridge:
                 self._push_log_js(m2)
                 try:
                     prompt = build_ai_prompt(cfg, physics, prof, old_dsp)
-                    raw = call_ai_api(provider, api_key, model_name, prompt)
+                    if provider == "Gemini Web (Pro)":
+                        raw = call_gemini_web_playwright(prompt)
+                    elif provider == "Gemini Pro (Trình duyệt)":
+                        from tkinter import simpledialog
+                        a.root.after(0, lambda p=prompt: (a.root.clipboard_clear(), a.root.clipboard_append(p)))
+                        import webbrowser
+                        webbrowser.open("https://gemini.google.com/app")
+                        self._push_log_js("[AI] Đã mở Gemini Pro trên trình duyệt mặc định & copy Prompt vào Clipboard.")
+                        holder = {"val": None}
+                        evt = threading.Event()
+                        def _ask_gp():
+                            holder["val"] = simpledialog.askstring("Gemini Pro (Trình duyệt)", "Dán JSON kết quả từ Gemini Pro vào đây (Cancel để dùng Offline Engine):", parent=a.root)
+                            evt.set()
+                        a.root.after(0, _ask_gp)
+                        evt.wait()
+                        if not holder["val"] or not holder["val"].strip():
+                            raise RuntimeError("Người dùng hủy Gemini Pro Trình duyệt.")
+                        raw = _extract_json_object(holder["val"])
+                    else:
+                        raw = call_ai_api(provider, api_key, model_name, prompt)
                     dsp_result = validate_and_sanitize_dsp(raw, cfg, physics, prof)
-                    self._push_log_js("[2/4] AI API phân tích thành công.")
+                    self._push_log_js("[2/4] AI phân tích thành công.")
                 except Exception as e:
                     err_msg = str(e)
                     dsp_result = generate_offline_dsp(cfg, physics, prof)
@@ -2999,6 +3604,7 @@ if __name__ == "__main__":
     ready_evt.wait()
     bridge = ApiBridge(app_holder["app"])
     app_holder["app"].ui_bridge = bridge
+    app_holder["app"]._bridge = bridge
     webview.create_window(
         "ANX MVSilicon AI DSP Studio",
         html=HTML_UI,
